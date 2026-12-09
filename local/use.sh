@@ -3,9 +3,9 @@
 # www/tools-<serial>/tools-manifest.json(.minisig) в корень www атомарно (копия + rename).
 # Сервер перезапускать не нужно.
 #
-#   local/use.sh 1    исходная установка: ffmpeg 9.0.2-fs1 + deno
-#   local/use.sh 2    обновление: ffmpeg 9.0.2-fs2 (приложение обновит в фоне)
-#   local/use.sh 3    серверный откат: снова 9.0.2-fs1, но serial 3 (желаемое состояние)
+#   local/use.sh 1    исходная установка: ffmpeg <версия>-fs1 + deno
+#   local/use.sh 2    обновление: ffmpeg <версия>-fs2 (приложение обновит в фоне)
+#   local/use.sh 3    серверный откат: снова <версия>-fs1, но serial 3 (желаемое состояние)
 #   local/use.sh      показать, что опубликовано
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

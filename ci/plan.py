@@ -161,6 +161,21 @@ def decide(cur, pins, today, now, upstream, force=None, heartbeat=False):
     return out
 
 
+def summary(d, up, today):
+    """Сводка плана для страницы прогона (markdown)."""
+    cur = d['current']
+    # Без опубликованного манифеста срока нет: expires = 0 давал «expires in -20796.8 days»
+    # (вживую, первый выпуск 09.12).
+    state = (f'published {cur["serial"]}, expires in {cur["expires_in_days"]} days' if cur['serial']
+             else 'nothing published yet')
+    lines = [f'### tools-release plan: serial {d["serial"]} ({state})',
+             f'- upstream: FFmpeg {up.get("ffmpeg")}, deno {up.get("deno")} '
+             f'({days(up.get("deno_age_days"))} days old), BtbN month-ends {btbn.month_end_tags(up["btbn_tags"], today)[:3]}']
+    lines += [f'- {r}' for r in d['reasons']] or ['- nothing to do']
+    lines.append(f'- publish: **{d["publish"]}**')
+    return '\n'.join(lines)
+
+
 def days(age):
     return 'unknown' if age is None else f'{age:.1f}'
 
@@ -241,13 +256,7 @@ def main(argv=None):
                     deno=d['deno'], macos_matrix=json.dumps(d['macos_matrix']),
                     windows_matrix=json.dumps(d['windows_matrix']), deno_matrix=json.dumps(d['deno_matrix']),
                     publish='true' if d['publish'] else 'false', heartbeat='true' if d['heartbeat'] else 'false')
-    lines = [f'### tools-release plan: serial {d["serial"]} (published {d["current"]["serial"]}, '
-             f'expires in {d["current"]["expires_in_days"]} days)',
-             f'- upstream: FFmpeg {up.get("ffmpeg")}, deno {up.get("deno")} '
-             f'({days(up.get("deno_age_days"))} days old), BtbN month-ends {btbn.month_end_tags(up["btbn_tags"], a.today)[:3]}']
-    lines += [f'- {r}' for r in d['reasons']] or ['- nothing to do']
-    lines.append(f'- publish: **{d["publish"]}**')
-    fslib.gh_summary('\n'.join(lines))
+    fslib.gh_summary(summary(d, up, a.today))
     return 0
 
 

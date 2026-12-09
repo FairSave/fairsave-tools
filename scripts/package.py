@@ -102,7 +102,7 @@ def split_buildinfo(full):
 def main():
     arch = sys.argv[1]
     root = os.environ.get('FS_BUILD_ROOT') or os.path.join(REPO, '.build')
-    ffver = os.environ.get('FFMPEG_VERSION', '9.0.2')
+    ffver = os.environ['FFMPEG_VERSION']  # из common.sh (план CI или политика ci/pins.json)
     label = os.environ.get('FS_BUILD_LABEL', 'fs0')
     min_app = os.environ.get('FS_MIN_APP', '0.1.0')
     plat = 'macos-' + {'arm64': 'aarch64', 'x86_64': 'x86_64'}[arch]

@@ -2,16 +2,17 @@
 """Локальный издатель для отладки и E2E: настоящие артефакты, подпись DEV-ключом.
 
 Что делает (по шагам; повторный запуск переиспользует готовое):
-  1. настоящая сборка ffmpeg arm64 тем же рецептом, что CI (scripts/build-macos.sh):
+  1. настоящая сборка ffmpeg arm64 тем же рецептом, что CI (scripts/build-macos.sh), версии
+     из политики ci/pins.json (самая новая её линии с известной суммой; --ffmpeg — другая):
      метки fs1 и fs2 — один исходник, одна конфигурация, разные --extra-version,
      поэтому fs2 честно «новее» для приложения и даёт настоящее обновление;
      канарейка (scripts/40-smoke.sh) прогоняется на каждой;
   2. настоящий deno (официальный релиз, по умолчанию 2.9.7) для macos-aarch64:
      ci/pin_deno.py — наша сумма, smoke с флагами yt-dlp, Developer ID 2H4KBF436B;
   3. три подписанных манифеста, каждый в своём «релизе» www/tools-<serial>/, как на GitHub:
-       serial 1  ffmpeg 9.0.2-fs1 + deno          первая установка
-       serial 2  ffmpeg 9.0.2-fs2 (+ deno из 1)    обновление в фоне
-       serial 3  снова 9.0.2-fs1 (URL релиза 1)    серверный откат: желаемое состояние, serial растёт
+       serial 1  ffmpeg <версия>-fs1 + deno          первая установка
+       serial 2  ffmpeg <версия>-fs2 (+ deno из 1)    обновление в фоне
+       serial 3  снова <версия>-fs1 (URL релиза 1)    серверный откат: желаемое состояние, serial растёт
      deno идёт с upstream (github.com/denoland, его разрешает и dev-конфигурация приложения),
      вторым адресом — копия здесь же (проверка перехода на запасной URL);
   4. каждый манифест проверяется fs-verify тем же кодом, что приложение, ключом и
@@ -19,7 +20,7 @@
   5. «опубликован» serial 1 (local/use.sh 1). Сервер НЕ запускается: local/start.sh.
 
 Использование:
-  local/publish.py [--deno 2.9.7] [--rebuild] [--root DIR] [--build-root DIR]
+  local/publish.py [--ffmpeg 9.1] [--deno 2.9.7] [--rebuild] [--root DIR] [--build-root DIR]
 Окружение: FS_DEV_KEY / FS_DEV_PASSWORD_FILE — DEV-ключ (по умолчанию ключ исследования
 research-ffmpeg/delivery/proto/keys/dev.minisign.key рядом с этим репозиторием; его
 открытая часть вкомпилирована в debug-сборки приложения). CARGO_TARGET_DIR — куда
@@ -60,13 +61,24 @@ def tools_bin(name):
     return os.path.join(target, 'release', name)
 
 
-def build_ffmpeg(label, build_root, rebuild):
+def policy_ffmpeg(pins):
+    """Самая новая версия линии политики с известной суммой — её же по умолчанию берёт
+    scripts/common.sh (до 09.12 здесь было прибито «9.0.2» и расходилось бы с CI)."""
+    f = pins['ffmpeg']
+    vs = [v for v in f.get('known_sha256', {}) if v == f['line'] or v.startswith(f['line'] + '.')]
+    if not vs:
+        raise SystemExit(f'ci/pins.json: no known_sha256 for the ffmpeg line {f["line"]}; pass --ffmpeg')
+    return max(vs, key=fslib.vtuple)
+
+
+def build_ffmpeg(label, version, sha256, build_root, rebuild):
     dist = os.path.join(build_root, 'dist')
-    entry = os.path.join(dist, f'ffmpeg-9.0.2-{label}-macos-aarch64.zip.entry.json')
+    entry = os.path.join(dist, f'ffmpeg-{version}-{label}-macos-aarch64.zip.entry.json')
     if not rebuild and os.path.isfile(entry) and (fslib.load_json(entry).get('canary') or {}).get('ok'):
         print(f'== {label}: already built and canaried ({entry})')
         return entry
-    env = dict(os.environ, FS_BUILD_ROOT=build_root, FS_BUILD_LABEL=label, PYTHON=sys.executable)
+    env = dict(os.environ, FS_BUILD_ROOT=build_root, FS_BUILD_LABEL=label, PYTHON=sys.executable,
+               FFMPEG_VERSION=version, FFMPEG_SHA256=sha256)
     t0 = time.time()
     sh([os.path.join(REPO, 'scripts', 'build-macos.sh'), 'arm64'], env=env)
     print(f'== {label}: built in {time.time() - t0:.0f} s')
@@ -110,6 +122,7 @@ def sign_and_verify(release_dir, serial, published, key, password):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument('--ffmpeg', help='FFmpeg release to build (default: the newest of the ci/pins.json line)')
     ap.add_argument('--deno', default='2.9.7')
     ap.add_argument('--rebuild', action='store_true', help='rebuild fs1/fs2 even if present')
     ap.add_argument('--root', default=os.environ.get('FS_LOCAL_ROOT') or os.path.join(REPO, '.local'))
@@ -137,8 +150,10 @@ def main(argv=None):
     pins_path = os.path.join(work, 'pins-local.json')
     fslib.dump_json(pins, pins_path)
 
-    e1 = build_ffmpeg('fs1', a.build_root, a.rebuild)
-    e2 = build_ffmpeg('fs2', a.build_root, a.rebuild)
+    ffver = a.ffmpeg or policy_ffmpeg(pins)
+    ffsha = pins['ffmpeg'].get('known_sha256', {}).get(ffver, '')
+    e1 = build_ffmpeg('fs1', ffver, ffsha, a.build_root, a.rebuild)
+    e2 = build_ffmpeg('fs2', ffver, ffsha, a.build_root, a.rebuild)
     deno_dir = pin_deno(a.deno, a.root, pins_path)
     dists = [os.path.join(a.build_root, 'dist'), os.path.join(a.build_root, 'src'), deno_dir]
 

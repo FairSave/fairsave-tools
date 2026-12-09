@@ -5,7 +5,7 @@
 # скриптами этой папки (source), сам по себе ничего не делает.
 #
 # Происхождение: research-ffmpeg/macos-lgpl/scripts (проверено вживую на M3,
-# FFmpeg 9.0.2: arm64 ≈ 3 мин, x86_64 кросс ≈ 4.5 мин). Что изменено для CI:
+# FFmpeg 9.0.2: arm64 ≈ 3 мин, x86_64 кросс ≈ 4.5 мин; 9.1 с готовыми зависимостями — 105 с). Что изменено для CI:
 #   * корень сборки задаётся FS_BUILD_ROOT, а не папкой репозитория;
 #   * MACOSX_DEPLOYMENT_TARGET=11.0 для ОБЕИХ архитектур (спека §3). В исследовании
 #     x86_64 собирался под 10.15 из-за ловушки SDK 27 (ниже 10.14.4 линкер пишет
@@ -38,12 +38,27 @@ mkdir -p "$SRC" "$BUILD" "$OUT" "$TOOLS/bin" "$LOGS" "$DIST"
 
 # Версия FFmpeg приходит из плана CI (ci/plan.py → FFMPEG_VERSION). Подлинность
 # проверяется ВСЕГДА подписью GPG с прибитым отпечатком; FFMPEG_SHA256 — второй,
-# необязательный замок (для 9.0.2 он известен из исследования).
-FFMPEG_VERSION="${FFMPEG_VERSION:-9.0.2}"
-FFMPEG_SHA256="${FFMPEG_SHA256:-}"
-if [ -z "$FFMPEG_SHA256" ] && [ "$FFMPEG_VERSION" = 9.0.2 ]; then
-  FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-fi
+# необязательный замок. Без плана (локальная сборка, local/publish.py) и версия, и замок —
+# из политики ci/pins.json: самая новая версия её линии с известной суммой. Раньше здесь
+# было своё «9.0.2», и после смены линии локальная сборка разошлась бы с CI.
+pins_ffmpeg() {
+  "${PYTHON:-python3}" - "$REPO/ci/pins.json" "$@" <<'PY'
+import json, re, sys
+f = json.load(open(sys.argv[1], encoding='utf-8'))['ffmpeg']
+known = f.get('known_sha256', {})
+if sys.argv[2] == 'version':
+    line = f['line']
+    vs = [v for v in known if v == line or v.startswith(line + '.')]
+    print(max(vs, key=lambda v: [int(x) for x in re.findall(r'\d+', v)]) if vs else '')
+else:
+    print(known.get(sys.argv[3], ''))
+PY
+}
+FFMPEG_VERSION="${FFMPEG_VERSION:-$(pins_ffmpeg version)}"
+[ -n "$FFMPEG_VERSION" ] || { echo "ci/pins.json: no known_sha256 for the ffmpeg line; set FFMPEG_VERSION" >&2; exit 64; }
+FFMPEG_SHA256="${FFMPEG_SHA256:-$(pins_ffmpeg sha256 "$FFMPEG_VERSION")}"
+# package.py и 40-smoke.sh — отдельные процессы: без export они видели бы своё умолчание.
+export FFMPEG_VERSION FFMPEG_SHA256
 # «FFmpeg release signing key», отпечаток опубликован на ffmpeg.org/download.html.
 # Сам ключ лежит в репозитории (scripts/keys), а не качается рядом с подписью:
 # ключ, скачанный с того же сервера, что и архив, замкнул бы доверие само на себя.

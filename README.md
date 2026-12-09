@@ -13,7 +13,7 @@ https://github.com/FairSave/fairsave-tools/releases/latest/download/tools-manife
 
 | Компонент | macOS (arm64, x86_64) | Windows (x64, ARM64) |
 |---|---|---|
-| ffmpeg + ffprobe | **наша** LGPL 2.1 сборка FFmpeg 9.0.2 (`scripts/`): VideoToolbox, libvpx, dav1d, SVT-AV1, opus; arm64 zip 27.2 МБ | LGPL-сборка **BtbN** month-end `lgpl-shared` n9.0, качается с их релиза (77.2 / 53.8 МБ), sha256 наш |
+| ffmpeg + ffprobe | **наша** LGPL 2.1 сборка FFmpeg 9.1 (`scripts/`): VideoToolbox, libvpx, dav1d, SVT-AV1, opus; arm64 zip 27.6 МБ | LGPL-сборка **BtbN** month-end `lgpl-shared` n9.1, качается с их релиза (82.8 / 59.3 МБ), sha256 наш |
 | deno | официальный релиз denoland, sha256 наш, Developer ID `2H4KBF436B` | официальный релиз, Authenticode «Deno Land Inc.» |
 
 Стоимость: $0 (публичный репозиторий — бесплатные раннеры, релизы без лимита трафика).
@@ -124,7 +124,7 @@ deno на 4 платформах. Затем:
 
 ## Что дальше происходит само
 
-- Ежедневно в 04:17 UTC `plan` смотрит: новый точечный релиз FFmpeg линии 9.0, новый deno
+- Ежедневно в 04:17 UTC `plan` смотрит: новый точечный релиз FFmpeg линии из `ci/pins.json` (с 09.12 — 9.1), новый deno
   мажорной версии 2 (не моложе 2 дней), новая month-end сборка BtbN, срок манифеста.
   Нечего делать — прогон заканчивается, одобрения не просит.
 - Есть что — сборки, канарейки, и GitHub присылает запрос на одобрение `release`.
@@ -185,7 +185,7 @@ cargo и сеть (подпись FFmpeg с ffmpeg.org, deno с GitHub). Пер�
 ```sh
 python3 local/publish.py   # сборки fs1 и fs2 (arm64), deno 2.9.7, манифесты serial 1, 2, 3 + fs-verify; публикует serial 1
 local/start.sh             # http://127.0.0.1:8765/ с HTTP Range (журнал .local/serve.log)
-local/use.sh 2             # «опубликовать» serial 2: обновление ffmpeg 9.0.2-fs1 → 9.0.2-fs2
+local/use.sh 2             # «опубликовать» serial 2: обновление ffmpeg 9.1-fs1 → 9.1-fs2
 local/use.sh 3             # serial 3: серверный откат обратно на fs1 (желаемое состояние, serial растёт)
 local/use.sh 1             # вернуть исходное состояние
 local/use.sh               # что опубликовано сейчас
@@ -197,12 +197,12 @@ FS_THROTTLE=400000 local/start.sh   # после stop: 400 КБ/с для про
 
 | serial | ffmpeg | deno 2.9.7 | зачем |
 |---|---|---|---|
-| 1 | `9.0.2-fs1` из `tools-1/` | upstream GitHub, вторым адресом — копия в `tools-1/` | первая установка |
-| 2 | `9.0.2-fs2` из `tools-2/` | та же запись, перенесена из serial 1 | обновление в фоне |
-| 3 | снова `9.0.2-fs1`, URL из `tools-1/` | та же | серверный откат |
+| 1 | `9.1-fs1` из `tools-1/` | upstream GitHub, вторым адресом — копия в `tools-1/` | первая установка |
+| 2 | `9.1-fs2` из `tools-2/` | та же запись, перенесена из serial 1 | обновление в фоне |
+| 3 | снова `9.1-fs1`, URL из `tools-1/` | та же | серверный откат |
 
 fs1 и fs2 — один исходник и одна конфигурация, разный `--extra-version`, поэтому заголовок
-`yt-dlp -v` показывает, какая сборка активна: `ffmpeg 9.0.2-fs1` или `ffmpeg 9.0.2-fs2`.
+`yt-dlp -v` показывает, какая сборка активна: `ffmpeg 9.1-fs1` или `ffmpeg 9.1-fs2`.
 
 Приложение (только debug-сборка): `FAIRSAVE_TOOLS_MANIFEST=http://127.0.0.1:8765/tools-manifest.json`.
 Каталоги: `.build/` (сборка), `.local/www/tools-<serial>/` («релизы»), `.local/www/tools-manifest.json`

@@ -6,6 +6,8 @@
   tyrrrz-9.0.2-nonfree-L-firstline.txt  первая строка `-L` nonfree-сборки (research macos-lgpl inventory)
   btbn-ls-remote-2026-10-21.txt, checksums-autobuild-*.sha256  git ls-remote и checksums.sha256 BtbN
   ffmpeg-releases-hrefs-2026-10-21.txt  ссылки листинга https://ffmpeg.org/releases/
+  ffmpeg-releases-hrefs-2026-12-09.txt, btbn-ls-remote-2026-12-09.txt,
+  checksums-autobuild-2026-11-30-12-45.sha256  то же 09.12: FFmpeg 9.1 и 9.0.3, у BtbN с ноября — только 9.1
   deno-latest-302-2026-10-21.txt, deno-*.sha256sum  редирект latest и файлы сумм deno 2.9.7
   deno-ls-remote-2026-12-09.txt  git ls-remote --tags denoland/deno (последний — v2.9.9, вышел в тот день)
   entries/ffmpeg-macos-aarch64.entry.json  запись настоящей сборки fs1 (+ отметка её настоящей канарейки)
@@ -25,6 +27,13 @@ import unittest
 import zipfile
 
 CI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Самопроверка идёт внутри job plan настоящего прогона, и файлы GitHub Actions ей видны:
+# pin_windows.main из теста дописал в сводку прогона «BtbN autobuild-2026-08-31-13-27 →
+# 9.0.2-btbn1 … 1 B, canary ok» (вживую, 09.12), а запись в GITHUB_ENV или GITHUB_PATH
+# поменяла бы следующие шаги. Тесты, которым файл нужен, задают свой (mock.patch.dict).
+GITHUB_FILES = ('GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT', 'GITHUB_ENV', 'GITHUB_PATH', 'GITHUB_STATE')
+for _k in GITHUB_FILES:
+    os.environ.pop(_k, None)
 FIX = os.path.join(CI, 'tests', 'fixtures')
 sys.path.insert(0, CI)
 
@@ -53,12 +62,17 @@ def fxj(name):
     return json.loads(fx(name))
 
 
-def upstream():
-    """Факты upstream так, как их достаёт plan.fetch_upstream — из снятых ответов."""
-    html = ''.join(f'<a {h}>' for h in fx('ffmpeg-releases-hrefs-2026-10-21.txt').split())
+def releases_html(date):
+    return ''.join(f'<a {h}>' for h in fx(f'ffmpeg-releases-hrefs-{date}.txt').split())
+
+
+def upstream(line='9.0'):
+    """Факты upstream так, как их достаёт plan.fetch_upstream — из снятых 2026-10-21 ответов.
+    Линия политики тогда была 9.0 (на 9.1 перешли 09.12 — см. План.test_переход_на_9_1_после_tools_1)."""
+    html = releases_html('2026-10-21')
     loc = next(l.split(': ', 1)[1].strip() for l in fx('deno-latest-302-2026-10-21.txt').splitlines()
                if l.lower().startswith('location:'))
-    return {'ffmpeg': plan.newest_ffmpeg(html, PINS['ffmpeg']['line']),
+    return {'ffmpeg': plan.newest_ffmpeg(html, line),
             'deno': fslib.tag_from_location(loc).lstrip('v'),
             'deno_age_days': 35.0,  # Last-Modified ассета 2.9.7: 2026-09-16 18:41:11 GMT
             'btbn_tags': btbn.parse_ls_remote(fx('btbn-ls-remote-2026-10-21.txt'))}
@@ -297,6 +311,62 @@ class План(unittest.TestCase):
         cur = self.steady(deno='2.9.9')
         cur['components'] = [c for c in cur['components'] if (c['name'], c['platform']) != ('deno', 'windows-aarch64')]
         self.assertEqual(plan.decide(cur, PINS, TODAY, NOW, up)['deno'], '')
+
+    def test_переход_на_9_1_после_tools_1(self):
+        # Решение владельца 09.12: «обнови ffmpeg». Политика — линия 9.1 и для нашей сборки
+        # macOS, и для BtbN: с ноября BtbN собирает только 9.1, 8.1 и master (снято 09.12).
+        self.assertEqual((PINS['ffmpeg']['line'], PINS['windows']['line']), ('9.1', '9.1'))
+        html = releases_html('2026-12-09')
+        self.assertEqual(plan.newest_ffmpeg(html, '9.1'), '9.1', 'у x.y-релиза нет «.0»: ffmpeg-9.1.tar.xz')
+        self.assertEqual(plan.newest_ffmpeg(html, '9.0'), '9.0.3')
+        self.assertGreater(fslib.vtuple('9.1'), fslib.vtuple('9.0.3'))
+        # Опубликованное — ровно состав tools-1 (прогон 48373978165, его сводка 09.12)
+        rel = 'https://github.com/FairSave/fairsave-tools/releases/download/tools-1/'
+        oct_ = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/'
+
+        def e(name, version, plat, url):
+            return {'name': name, 'version': version, 'platform': plat, 'min_app': '0.1.0',
+                    'archive': {'urls': [url], 'size': 1, 'sha256': 'a' * 64}}
+        comps = [e('ffmpeg', '9.0.3-fs1', p, f'{rel}ffmpeg-9.0.3-fs1-{p}.zip') for p in ('macos-aarch64', 'macos-x86_64')]
+        comps += [e('ffmpeg', '9.0.2-btbn20261031', p, f'{oct_}ffmpeg-n9.0.2-39-g7adfbe40dc-{a}-lgpl-shared-9.0.zip')
+                  for p, a in (('windows-x86_64', 'win64'), ('windows-aarch64', 'winarm64'))]
+        comps += [e('deno', '2.9.8', p, 'https://github.com/denoland/deno/releases/download/v2.9.8/d.zip') for p in fslib.PLATFORMS]
+        now = NOW + 51 * 86400  # 2026-12-11 00:00 UTC: deno 2.9.9 уже отлежался
+        cur = manifest_with(*comps, serial=1, expires=now + 118 * 86400)
+        up = {'ffmpeg': '9.1', 'deno': '2.9.9', 'deno_age_days': 2.9,
+              'btbn_tags': btbn.parse_ls_remote(fx('btbn-ls-remote-2026-12-09.txt'))}
+        d = plan.decide(cur, PINS, '2026-12-11', now, up)
+        self.assertEqual((d['serial'], d['label'], d['ffmpeg'], d['deno']), (2, 'fs2', '9.1', '2.9.9'), d['reasons'])
+        self.assertIn("FFmpeg 9.1 is newer than ['9.0.3']", d['reasons'])
+        self.assertEqual(d['ffmpeg_sha256'], '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433',
+                         'сумма архива 9.1 — второй замок к подписи GPG (подпись проверена сборкой 09.12)')
+        self.assertEqual({t['platform']: (t['candidates'], t['required']) for t in d['windows_matrix']},
+                         {'windows-x86_64': ('autobuild-2026-11-30-12-45', 'false'),
+                          'windows-aarch64': ('autobuild-2026-11-30-12-45', 'false')},
+                         'ноябрь новее прибитого октября; ежедневные декабрьские теги — не month-end')
+        self.assertTrue(d['publish'])
+
+    def test_ассет_btbn_9_1_без_номера_исправления(self):
+        nov = fx('checksums-autobuild-2026-11-30-12-45.sha256')
+        x64 = btbn.find_asset(nov, '9.1', 'win64', 'lgpl-shared')
+        self.assertEqual((x64['asset'], x64['ffver'], x64['hash']),
+                         ('ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip', '9.1', 'b19b76de55'))
+        self.assertEqual(btbn.version_for(x64['ffver'], 'autobuild-2026-11-30-12-45'), '9.1-btbn20261130')
+        self.assertEqual(btbn.expected_reports(x64, 'autobuild-2026-11-30-12-45'), 'n9.1-7-gb19b76de55-20261130')
+        self.assertEqual(btbn.find_asset(nov, '9.1', 'winarm64', 'lgpl-shared')['asset'],
+                         'ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1.zip')
+        # Ровно этот отказ был в прогоне 09.12 на линии 9.0
+        with self.assertRaisesRegex(LookupError, r'win64-lgpl-shared-9\.0 asset, found \[\]'):
+            btbn.find_asset(nov, '9.0', 'win64', 'lgpl-shared')
+
+    def test_сводка_плана_без_опубликованного_не_считает_срок_от_1970(self):
+        up = upstream()
+        first = plan.summary(plan.decide(dict(plan.EMPTY), PINS, TODAY, NOW, up), up, TODAY)
+        self.assertIn('serial 1 (nothing published yet)', first)
+        self.assertNotIn('expires in -', first, 'вживую 09.12: «expires in -20796.8 days»')
+        steady = plan.summary(plan.decide(self.steady(), PINS, TODAY, NOW, up), up, TODAY)
+        self.assertIn('(published 5, expires in 100.0 days)', steady)
+        self.assertIn('- nothing to do', steady)
 
     def test_новый_ffmpeg_и_принудительный_тег_windows(self):
         d = plan.decide(self.steady(), PINS, TODAY, NOW, dict(upstream(), ffmpeg='9.0.3'))
@@ -540,6 +610,22 @@ class Прочее(unittest.TestCase):
             # С --required — отказ
             with self.assertRaises(SystemExit):
                 pin_windows.main(args + ['autobuild-2026-10-31-12-59', '--required'])
+
+    def test_самопроверка_не_пишет_в_файлы_прогона(self):
+        # Тот самый тест, что 09.12 оставил строку в сводке прогона, — в отдельном процессе с
+        # настоящими переменными GitHub Actions: файлы должны остаться пустыми.
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        env = dict(os.environ, **{k: os.path.join(d, k) for k in GITHUB_FILES})
+        for k in GITHUB_FILES:
+            open(env[k], 'w').close()
+        name = 'test_ci.Прочее.test_кандидат_windows_с_любым_отказом_отвергается_а_не_роняет_прогон'
+        r = subprocess.run([sys.executable, '-m', 'unittest', name], cwd=os.path.join(CI, 'tests'), env=env,
+                           capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertIn('Ran 1 test', r.stderr)
+        for k in GITHUB_FILES:
+            self.assertEqual(os.path.getsize(env[k]), 0, k)
 
     def test_подпись_deno_до_первого_запуска(self):
         # Ревью r2: smoke запускал скачанный deno ДО проверки подписи — подменённый

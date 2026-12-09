@@ -6,7 +6,8 @@
 # Использование: scripts/build-macos.sh <arm64|x86_64>
 # Окружение:
 #   FS_BUILD_LABEL=fs<N>   метка сборки (CI: serial будущего манифеста), обязательна
-#   FFMPEG_VERSION=9.0.2   версия из плана (ci/plan.py), FFMPEG_SHA256 — если известна
+#   FFMPEG_VERSION=9.1     версия из плана (ci/plan.py), FFMPEG_SHA256 — если известна;
+#                          без них — самая новая версия линии ci/pins.json с известной суммой
 #   FS_BUILD_ROOT=DIR      корень сборки (по умолчанию <repo>/.build)
 #   FS_SKIP_SMOKE=1        не запускать канарейку (кросс-сборка без Rosetta)
 # Замерено на M3 (8 ядер), FFmpeg 9.0.2: инструменты 23 с, зависимости arm64 80 с,

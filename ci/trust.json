@@ -1,0 +1,16 @@
+{
+ "_comment": "Корень доверия выпуска = ToolsConfig PRODUCTION приложения (src-tauri/src/tools_config.rs) поле в поле: manifest_urls, pinned_keys, allowed_hosts, min_serial. Ключи владельца вписаны 09.12: первый — ключ CI (ID 69A4EB1E71E50635, секрет — в окружении release), второй — офлайн-резервный (ID EAC79B02E14AAF7E). Меняются только вместе с приложением: новый ключ, которого нет в выпущенных версиях, они не примут.",
+ "pinned_keys": [
+  "RWQ1BuVxHuukaUXAY6lQV5hloSI1+BKnudZ9s45JymrUBbOcWQifzjN2",
+  "RWR+r0rhApvH6vPDArEnDx304CeIz1geqUMPBXJzkjcobIpCq8D4C9bx"
+ ],
+ "allowed_hosts": [
+  "https://github.com/FairSave/fairsave-tools/releases/download/",
+  "https://github.com/denoland/deno/releases/download/",
+  "https://github.com/BtbN/FFmpeg-Builds/releases/download/"
+ ],
+ "min_serial": 1,
+ "manifest_urls": [
+  "https://github.com/FairSave/fairsave-tools/releases/latest/download/tools-manifest.json"
+ ]
+}

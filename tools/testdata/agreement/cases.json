@@ -1,0 +1,258 @@
+{
+  "_comment": "Векторы согласия проверки манифеста: приложение и fs-verify обязаны давать одинаковый вердикт. Сгенерировано cargo run --example gen_agreement; ключ одноразовый и нигде не прибит.",
+  "allowed_prefixes": [
+    "https://github.com/fairsave/fairsave-tools/releases/download/",
+    "https://github.com/denoland/deno/releases/download/",
+    "https://github.com/BtbN/FFmpeg-Builds/releases/download/"
+  ],
+  "cases": [
+    {
+      "expect": {
+        "accept": "ok",
+        "entries": {
+          "deno 2.9.7 macos-aarch64": "ok",
+          "ffmpeg 9.0.2-btbn20261019 windows-x86_64": "ok",
+          "ffmpeg 9.0.2-fs1 macos-aarch64": "ok"
+        },
+        "fresh": "Fresh",
+        "select": [
+          {
+            "app": "0.1.0",
+            "name": "ffmpeg",
+            "os": "11.0",
+            "platform": "macos-aarch64",
+            "version": "9.0.2-fs1"
+          },
+          {
+            "app": "0.1.0",
+            "name": "deno",
+            "os": "11.7.10",
+            "platform": "macos-aarch64",
+            "version": null
+          },
+          {
+            "app": "0.1.0",
+            "name": "deno",
+            "os": "12.0",
+            "platform": "macos-aarch64",
+            "version": "2.9.7"
+          },
+          {
+            "app": "0.1.0",
+            "name": "deno",
+            "os": "0",
+            "platform": "macos-aarch64",
+            "version": null
+          },
+          {
+            "app": "0.1.0",
+            "name": "ffmpeg",
+            "os": "0",
+            "platform": "windows-x86_64",
+            "version": "9.0.2-btbn20261019"
+          },
+          {
+            "app": "0.1.0",
+            "name": "ffmpeg",
+            "os": "10.0",
+            "platform": "windows-aarch64",
+            "version": null
+          },
+          {
+            "app": "0.0.9",
+            "name": "ffmpeg",
+            "os": "15.0",
+            "platform": "macos-aarch64",
+            "version": null
+          }
+        ]
+      },
+      "id": "01-ok",
+      "last_serial": 30,
+      "manifest": "01-ok.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "01-ok.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "fresh": "Stale"
+      },
+      "id": "02-expired",
+      "last_serial": 0,
+      "manifest": "02-expired.json",
+      "min_serial": 1,
+      "now": 1802768001,
+      "sig": "02-expired.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "bad_signature"
+      },
+      "id": "03-flipped-byte",
+      "last_serial": 0,
+      "manifest": "03-flipped-byte.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "03-flipped-byte.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "replay"
+      },
+      "id": "04-replay",
+      "last_serial": 32,
+      "manifest": "04-replay.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "04-replay.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "fresh": "Fresh"
+      },
+      "id": "05-same-serial-again",
+      "last_serial": 31,
+      "manifest": "05-same-serial-again.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "05-same-serial-again.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "serial_mismatch"
+      },
+      "id": "06-comment-serial-mismatch",
+      "last_serial": 0,
+      "manifest": "06-comment-serial-mismatch.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "06-comment-serial-mismatch.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "bad_signature"
+      },
+      "id": "07-other-key",
+      "last_serial": 0,
+      "manifest": "07-other-key.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "07-other-key.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "replay"
+      },
+      "id": "08-below-shipped-floor",
+      "last_serial": 0,
+      "manifest": "08-below-shipped-floor.json",
+      "min_serial": 40,
+      "now": 1792500000,
+      "sig": "08-below-shipped-floor.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "too_large"
+      },
+      "id": "09-too-large",
+      "last_serial": 0,
+      "manifest": "09-too-large.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "09-too-large.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "format"
+      },
+      "id": "10-unknown-format",
+      "last_serial": 0,
+      "manifest": "10-unknown-format.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "10-unknown-format.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "json"
+      },
+      "id": "11-signed-junk",
+      "last_serial": 0,
+      "manifest": "11-signed-junk.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "11-signed-junk.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "entries": {
+          "deno ../../2.9.7 macos-aarch64": "bad_entry",
+          "ffmpeg 9.0.2-btbn20261019 windows-x86_64": "bad_entry",
+          "ffmpeg 9.0.2-fs1 macos-aarch64": "url_not_allowed"
+        },
+        "fresh": "Fresh"
+      },
+      "id": "12-signed-evil-entries",
+      "last_serial": 0,
+      "manifest": "12-signed-evil-entries.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "12-signed-evil-entries.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "entries": {
+          "ffmpeg 9.0.2-fs1 macos-aarch64": "url_not_allowed"
+        },
+        "fresh": "Fresh"
+      },
+      "id": "13-prefix-dot-dot",
+      "last_serial": 0,
+      "manifest": "13-prefix-dot-dot.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "13-prefix-dot-dot.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "entries": {
+          "deno 2.9.7 macos-aarch64": "url_not_allowed",
+          "ffmpeg .hidden macos-aarch64": "bad_entry",
+          "ffmpeg 9.0.2-btbn20261019 windows-x86_64": "bad_entry"
+        },
+        "fresh": "Fresh"
+      },
+      "id": "14-dir-drive-userinfo",
+      "last_serial": 0,
+      "manifest": "14-dir-drive-userinfo.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "14-dir-drive-userinfo.json.minisig"
+    },
+    {
+      "expect": {
+        "accept": "ok",
+        "entries": {
+          "deno 2.9.7-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx macos-aarch64": "bad_entry",
+          "ffmpeg 9.0.2-fs1 macos-aarch64": "bad_entry"
+        },
+        "fresh": "Fresh"
+      },
+      "id": "15-long-version-uppercase-sha",
+      "last_serial": 0,
+      "manifest": "15-long-version-uppercase-sha.json",
+      "min_serial": 1,
+      "now": 1792500000,
+      "sig": "15-long-version-uppercase-sha.json.minisig"
+    }
+  ],
+  "pinned_keys": [
+    "RWSkRL4JAM6Y2sm/jFTIZgi5qbTWyl1sLeketBJpNwD9qXsSa3jMb0D7"
+  ]
+}

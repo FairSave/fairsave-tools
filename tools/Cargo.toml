@@ -1,0 +1,44 @@
+[package]
+name = "fairsave-tools"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Signer, verifier and key generator for the FairSave tools manifest (fairsave-tools/1)"
+
+# Три программы издателя. В приложение не попадает ничего, кроме src/manifest.rs
+# (каноническая копия проверки — см. её заголовок).
+[[bin]]
+name = "fs-keygen"
+path = "src/bin/fs-keygen.rs"
+
+[[bin]]
+name = "fs-sign"
+path = "src/bin/fs-sign.rs"
+
+[[bin]]
+name = "fs-verify"
+path = "src/bin/fs-verify.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# Проверка подписи — тот же крейт, что в приложении и в tauri-plugin-updater 2.14
+# (minisign-verify ^0.3). Замерено в исследовании: +50 800 Б к бинарнику, 62–83 мкс на манифест.
+minisign-verify = "0.3"
+# Подпись и генерация ключей — только у издателя, в приложение не линкуется.
+# 0.7.9 проверен вживую в исследовании (подпись CI, D1–D10 матрицы подделок).
+minisign = "0.7"
+sha2 = "0.10"
+hex = "0.4"
+# Как в приложении: только deflate — fs-verify читает BUILDINFO.json из архива релиза.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+
+# scrypt (расшифровка ключа minisign) в неоптимизированной сборке тестов медленный;
+# зависимости собираем с оптимизацией, свой код — как обычно.
+[profile.dev.package."*"]
+opt-level = 2

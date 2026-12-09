@@ -1,0 +1,419 @@
+# tools-release: управляемые компоненты FairSave (ffmpeg+ffprobe, deno) одним
+# подписанным манифестом tools-manifest.json. Приложение берёт его по адресу
+#   https://github.com/FairSave/fairsave-tools/releases/latest/download/tools-manifest.json (+ .minisig)
+# (вживую: latest/download — простой 302, 80 запросов из 80 без квоты API).
+#
+#   plan ─┬─ build-macos   arm64 на macos-15, x86_64 на macos-15-intel: наша LGPL-сборка + канарейка
+#         ├─ pin-windows   BtbN month-end lgpl-shared n9.0: x64 на windows-2025, ARM64 на windows-11-arm
+#         └─ pin-deno      официальный deno на каждой из 4 платформ: smoke + Developer ID / Authenticode
+#   make-manifest   serial+1, LGPL-пакет, проверка содержимого кодом приложения ДО одобрения
+#   sign            environment «release»: ждёт одобрения владельца; единственное место, где есть ключ
+#   verify          fs-verify: подпись прибитым ключом, serial растёт, LGPL-пакет на месте, min_os
+#   publish         черновик -> загрузка -> публикация (релизы неизменяемые: ассеты не подменить)
+#
+# Факты, на которых это стоит (исследование, 2026-10-20): раннеры бесплатны для публичных
+# репозиториев; required reviewers на бесплатном плане — только для публичных; macos-14
+# уходит 2026-11-02 (не используем); x86_64 macOS — до «осени 2027» (план Б в ci/pins.json).
+# Действия прибиты по SHA коммита (проверено git ls-remote + fetch 2026-10-21).
+name: tools-release
+
+on:
+  schedule:
+    - cron: "17 4 * * *"   # ежедневно: новый точечный FFmpeg, новый deno, новая month-end BtbN, срок манифеста
+  workflow_dispatch:
+    inputs:
+      force_ffmpeg:
+        description: "Пересобрать FFmpeg этой версии (например 9.0.2) — после правки рецепта"
+        type: string
+        required: false
+        default: ""
+      force_deno:
+        description: "Прибить этот deno (например 2.9.7), минуя ожидание возраста"
+        type: string
+        required: false
+        default: ""
+      force_windows:
+        description: "Прибить этот тег BtbN для обеих платформ Windows (autobuild-YYYY-MM-DD-HH-MM)"
+        type: string
+        required: false
+        default: ""
+      heartbeat:
+        description: "Переподписать тот же состав: serial+1, новый срок"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: tools-release
+  cancel-in-progress: false   # serial не должен гоняться: два прогона подряд, не параллельно
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUST_TOOLCHAIN: "1.98.0"    # тот же, на котором проверены tools/ (cargo test, clippy)
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      serial: ${{ steps.p.outputs.serial }}
+      label: ${{ steps.p.outputs.label }}
+      ffmpeg: ${{ steps.p.outputs.ffmpeg }}
+      ffmpeg_sha256: ${{ steps.p.outputs.ffmpeg_sha256 }}
+      deno: ${{ steps.p.outputs.deno }}
+      macos_matrix: ${{ steps.p.outputs.macos_matrix }}
+      windows_matrix: ${{ steps.p.outputs.windows_matrix }}
+      deno_matrix: ${{ steps.p.outputs.deno_matrix }}
+      publish: ${{ steps.p.outputs.publish }}
+      heartbeat: ${{ steps.p.outputs.heartbeat }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Self-test of the CI scripts (real captured upstream data)
+        run: python -m unittest discover -s ci/tests
+      - name: The manifest users hold now (no API quota)
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
+          # «Первый выпуск» — только 404: сбой GitHub или сети не должен выглядеть как
+          # «ничего не опубликовано» (serial 1, пересборка всего, запрос одобрения).
+          code=$(curl -sSL --retry 3 -o current.json -w '%{http_code}' "$base/tools-manifest.json") || code=000
+          case "$code" in
+            200) curl -fsSL --retry 3 -o current.json.minisig "$base/tools-manifest.json.minisig" ;;
+            404) echo '{}' > current.json ;;   # первый выпуск: опубликованного ещё нет
+            *) echo "::error::the published manifest is unavailable (HTTP $code)"; exit 1 ;;
+          esac
+      - id: p
+        name: Plan
+        env:
+          FORCE_FFMPEG: ${{ inputs.force_ffmpeg }}
+          FORCE_DENO: ${{ inputs.force_deno }}
+          FORCE_WINDOWS: ${{ inputs.force_windows }}
+          HEARTBEAT: ${{ inputs.heartbeat }}
+        run: |
+          python ci/plan.py --current current.json \
+            --force-ffmpeg "$FORCE_FFMPEG" --force-deno "$FORCE_DENO" \
+            --force-windows "$FORCE_WINDOWS" --heartbeat "${HEARTBEAT:-false}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: current
+          path: current.json*
+          if-no-files-found: error
+          retention-days: 30
+
+  build-macos:
+    needs: plan
+    if: needs.plan.outputs.macos_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write       # attest-build-provenance
+      attestations: write
+    env:
+      # Без него minos бинарника = версия ОС раннера (вживую 27.0), и у пользователей
+      # на старых macOS он не стартует; fs-verify ловит забытый (--max-macos-min-os 12.0).
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Тулчейн прибит в ci/pins.json (macos.targets[].developer_dir): одна Xcode — одни байты
+      # от прогона к прогону, любой может пересобрать и сверить sha256 (clean_env его сохраняет).
+      DEVELOPER_DIR: ${{ matrix.developer_dir }}
+      FS_BUILD_LABEL: ${{ needs.plan.outputs.label }}
+      FFMPEG_VERSION: ${{ needs.plan.outputs.ffmpeg }}
+      FFMPEG_SHA256: ${{ needs.plan.outputs.ffmpeg_sha256 }}
+      ARCH: ${{ matrix.arch }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"   # meson 1.12 хочет >= 3.10; системный python3 CLT — 3.9
+      - name: GnuPG (FFmpeg source signature, pinned key FCF986EA15E6E293A5644F10B4322F04D67658D8)
+        run: command -v gpgv >/dev/null || brew install gnupg
+      - name: Build, package and canary (LGPL only; never --enable-gpl / --enable-nonfree)
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::the Xcode pinned in ci/pins.json is not on this runner image: $DEVELOPER_DIR"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          xcodebuild -version
+          PYTHON="$(command -v python)" scripts/build-macos.sh "$ARCH"
+      - name: Sources for the LGPL package (the exact archives this build used)
+        run: |
+          mkdir -p .build/dist/sources
+          cp .build/src/ffmpeg-"$FFMPEG_VERSION".tar.xz .build/src/ffmpeg-"$FFMPEG_VERSION".tar.xz.asc \
+             .build/src/libvpx-*.tar.gz .build/src/dav1d-*.tar.xz .build/src/SVT-AV1-*.tar.gz \
+             .build/src/opus-*.tar.gz .build/dist/sources/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: .build/dist/ffmpeg-*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: .build/dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  pin-windows:
+    needs: plan
+    if: needs.plan.outputs.windows_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.windows_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      CANDIDATES: ${{ matrix.candidates }}
+      REQUIRED: ${{ matrix.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.platform == 'windows-aarch64' && 'arm64' || 'x64' }}
+      - name: Pin a BtbN month-end build that passes the canary on this platform
+        shell: bash
+        run: |
+          req=()
+          if [ "$REQUIRED" = true ]; then req=(--required); fi
+          python ci/pin_windows.py --platform "$PLATFORM" --candidates "$CANDIDATES" --out out "${req[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-${{ matrix.platform }}
+          path: out/
+          if-no-files-found: warn   # никто не прошёл: в манифесте останется прежняя запись
+          retention-days: 30
+
+  pin-deno:
+    needs: plan
+    if: needs.plan.outputs.deno_matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.deno_matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      DENO_VERSION: ${{ needs.plan.outputs.deno }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.platform == 'windows-aarch64' && 'arm64' || matrix.platform == 'macos-aarch64' && 'arm64' || 'x64' }}
+      - name: Pin official deno (our own sha256, smoke with yt-dlp's exact flags, publisher signature)
+        shell: bash
+        run: python ci/pin_deno.py --version "$DENO_VERSION" --platform "$PLATFORM" --out out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deno-${{ matrix.platform }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+  make-manifest:
+    needs: [plan, build-macos, pin-windows, pin-deno]
+    # Прогоны-сборки могут быть пропущены (нечего собирать) — это не провал.
+    if: ${{ !cancelled() && needs.plan.outputs.publish == 'true' && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    # changed = false: состав тот же, что опубликован, и переподписывать рано (кандидат
+    # BtbN отвергнут канарейкой) — подписывать нечего, запроса одобрения не будет.
+    outputs:
+      changed: ${{ steps.manifest.outputs.changed }}
+    env:
+      SERIAL: ${{ needs.plan.outputs.serial }}
+      HEARTBEAT: ${{ needs.plan.outputs.heartbeat }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Publisher tools (the app's verifier, byte-identical)
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          cargo "+$RUST_TOOLCHAIN" build --release --locked --manifest-path tools/Cargo.toml --bin fs-verify
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/
+      - name: The published manifest is genuinely ours (its entries are carried over)
+        run: |
+          if [ -f dist/current/current.json.minisig ]; then
+            tools/target/release/fs-verify --trust ci/trust.json --manifest dist/current/current.json \
+              --allow-expired --no-release-lint
+          elif python -c "import json,sys; sys.exit(json.load(open('dist/current/current.json')).get('serial', 0) > 0)"; then
+            echo "first release: nothing published yet"
+          else
+            echo "::error::a published manifest without a signature"; exit 1
+          fi
+      - name: Manifest serial+1
+        id: manifest
+        run: |
+          prefix="https://github.com/${GITHUB_REPOSITORY}/releases/download/tools-${SERIAL}/"
+          mkdir -p staging
+          beat=()
+          if [ "$HEARTBEAT" = true ]; then beat=(--heartbeat); fi
+          python ci/make_manifest.py --current dist/current/current.json --entries dist --serial "$SERIAL" \
+            --url-prefix "$prefix" --out staging/tools-manifest.json "${beat[@]}"
+      - name: The release directory with the LGPL package
+        if: steps.manifest.outputs.changed == 'true'
+        run: python ci/lgpl_bundle.py --manifest staging/tools-manifest.json --dist dist --out release
+      - name: Check the content with the app's code BEFORE asking the owner to approve
+        if: steps.manifest.outputs.changed == 'true'
+        run: |
+          prefix="https://github.com/${GITHUB_REPOSITORY}/releases/download/tools-${SERIAL}/"
+          # Код шага — код fs-verify. Конвейер в tee без pipefail (run: по умолчанию —
+          # bash -e) давал зелёный шаг при любом REFUSE и даже при падении с кодом 2, и
+          # владельцу шёл запрос на одобрение — а ключ CI подписывал отвергнутое.
+          # Сводка пишется и при отказе: в ней видно, почему.
+          rc=0
+          tools/target/release/fs-verify --unsigned --trust ci/trust.json --manifest release/tools-manifest.json \
+            --published-manifest dist/current/current.json --max-macos-min-os 12.0 \
+            --release-prefix "$prefix" --assets-dir release > verify.txt 2>&1 || rc=$?
+          cat verify.txt
+          {
+            echo "### tools-${SERIAL}: what the owner approves in the \`release\` environment"
+            echo '```'; cat verify.txt; echo '```'
+            cat release/NOTES.md
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.manifest.outputs.changed == 'true'
+        with:
+          name: release-unsigned
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  sign:
+    needs: [plan, make-manifest]
+    if: ${{ !cancelled() && needs.make-manifest.result == 'success' && needs.make-manifest.outputs.changed == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Обязательный ревьюер — владелец; ветка развёртывания — только main. Секреты окружения
+    # читаются лишь job, который на него ссылается, и только после одобрения.
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: fs-sign (built from this commit, locked dependencies)
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          cargo "+$RUST_TOOLCHAIN" build --release --locked --manifest-path tools/Cargo.toml --bin fs-sign
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: release/
+      - name: Sign (minisign Ed25519, trusted comment "fairsave-tools serial=N")
+        env:
+          TOOLS_MINISIGN_KEY: ${{ secrets.TOOLS_MINISIGN_KEY }}
+          FS_MINISIGN_PASSWORD: ${{ secrets.TOOLS_MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/ci.minisign.key"
+          printf '%s\n' "$TOOLS_MINISIGN_KEY" > "$key"
+          trap 'rm -f "$key"' EXIT
+          tools/target/release/fs-sign "$key" release/tools-manifest.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature
+          path: release/tools-manifest.json.minisig
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      SERIAL: ${{ needs.plan.outputs.serial }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: fs-verify (the app's verifier + release policy)
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+          cargo "+$RUST_TOOLCHAIN" build --release --locked --manifest-path tools/Cargo.toml --bin fs-verify
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: release/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: release/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: current
+          path: current/
+      - name: Signature with a pinned key, serial above the published one, LGPL package complete
+        run: |
+          tools/target/release/fs-verify --trust ci/trust.json --manifest release/tools-manifest.json \
+            --published-manifest current/current.json --max-macos-min-os 12.0 \
+            --release-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/tools-${SERIAL}/" \
+            --assets-dir release
+
+  publish:
+    needs: [plan, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      SERIAL: ${{ needs.plan.outputs.serial }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: release/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signature
+          path: release/
+      - name: Draft, upload everything, then publish as latest (immutable)
+        run: |
+          tag="tools-${SERIAL}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "$tag" --notes-file release/NOTES.md
+          find release -maxdepth 1 -type f ! -name NOTES.md -print0 |
+            xargs -0 gh release upload "$tag" --repo "$GITHUB_REPOSITORY"
+          # latest/download/tools-manifest.json начинает вести сюда только теперь — когда всё на месте
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length'

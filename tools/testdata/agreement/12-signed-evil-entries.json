@@ -1,0 +1,83 @@
+{
+  "components": [
+    {
+      "archive": {
+        "sha256": "15d86ebf633b77d628dc55d9f58b600153f535a1e2cf806d203c632faa2f4912",
+        "size": 27229784,
+        "urls": [
+          "https://evil.example.com/ffmpeg.zip"
+        ]
+      },
+      "file_sha256": {
+        "bin/ffmpeg": "f2d501c208ebf51530c64b50a8395050f407d8128ba9b2a578383853ce804c74",
+        "bin/ffprobe": "51838c4f6459fc880d729162ba8aabd7a1fd9458a48c95147127e79176d17db9"
+      },
+      "files": {
+        "ffmpeg": "bin/ffmpeg",
+        "ffprobe": "bin/ffprobe"
+      },
+      "license": "LGPL-2.1-or-later",
+      "min_app": "0.1.0",
+      "min_os": "11.0",
+      "name": "ffmpeg",
+      "platform": "macos-aarch64",
+      "reports": "9.0.2-fs1",
+      "source": "https://github.com/fairsave/fairsave-tools/releases/download/tools-1/ffmpeg-9.0.2.tar.xz",
+      "unpacked_size": 58436660,
+      "version": "9.0.2-fs1"
+    },
+    {
+      "archive": {
+        "sha256": "557513674c1628d82cad40515d75bc28d26c4730582b4029b018c4a1ff77a49c",
+        "size": 77232683,
+        "urls": [
+          "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-19-13-06/ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0.zip"
+        ]
+      },
+      "file_sha256": {
+        "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffmpeg.exe": "45f8120f4d03de0c140b0f955574958df73859a2d64f9f18b5f9c1f9165c15f8",
+        "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffprobe.exe": "b1b78608e5031ad0d6e81c9ef8ecb24a919838aaae406622bd79b94363dac5eb"
+      },
+      "files": {
+        "ffmpeg": "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffmpeg.exe",
+        "ffprobe": "../../../bin/sh"
+      },
+      "license": "LGPL-3.0-or-later",
+      "min_app": "0.1.0",
+      "name": "ffmpeg",
+      "platform": "windows-x86_64",
+      "reports": "n9.0.2-28-g669f5ab083-20261019",
+      "source": "https://github.com/FFmpeg/FFmpeg/commit/669f5ab083",
+      "unpacked_size": 191015245,
+      "version": "9.0.2-btbn20261019"
+    },
+    {
+      "archive": {
+        "sha256": "5cd46d6268f6f78f5d88bdc7159d20bd44cdaa4b3303474839f87ec6fe7ae25c",
+        "size": 38469316,
+        "urls": [
+          "https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip"
+        ]
+      },
+      "file_sha256": {
+        "deno": "b73737579d5a84c160e3316487594783fa5c15f4e13252a6a07050b755317f1a"
+      },
+      "files": {
+        "deno": "deno"
+      },
+      "license": "MIT",
+      "macos_team_id": "2H4KBF436B",
+      "min_app": "0.1.0",
+      "min_os": "12.0",
+      "name": "deno",
+      "platform": "macos-aarch64",
+      "reports": "2.9.7",
+      "unpacked_size": 80982000,
+      "version": "../../2.9.7"
+    }
+  ],
+  "expires": 1802768000,
+  "format": "fairsave-tools/1",
+  "issued": 1792400000,
+  "serial": 31
+}

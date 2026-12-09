@@ -1,0 +1,29 @@
+{
+ "name": "ffmpeg",
+ "version": "9.0.2-fs1",
+ "reports": "9.0.2-fs1",
+ "platform": "macos-aarch64",
+ "min_app": "0.1.0",
+ "min_os": "11.0",
+ "archive": {
+  "size": 27229784,
+  "sha256": "15d86ebf633b77d628dc55d9f58b600153f535a1e2cf806d203c632faa2f4912",
+  "file": "ffmpeg-9.0.2-fs1-macos-aarch64.zip"
+ },
+ "unpacked_size": 58436660,
+ "files": {
+  "ffmpeg": "bin/ffmpeg",
+  "ffprobe": "bin/ffprobe"
+ },
+ "file_sha256": {
+  "bin/ffmpeg": "f2d501c208ebf51530c64b50a8395050f407d8128ba9b2a578383853ce804c74",
+  "bin/ffprobe": "51838c4f6459fc880d729162ba8aabd7a1fd9458a48c95147127e79176d17db9"
+ },
+ "license": "LGPL-2.1-or-later",
+ "source_file": "ffmpeg-9.0.2.tar.xz",
+ "canary": {
+  "ok": true,
+  "report": "canary-9.0.2-fs1-macos-aarch64.json",
+  "soft_failures": []
+ }
+}

@@ -1,0 +1,225 @@
+{
+ "_comment": "Политика выпуска. Меняется человеком через PR; ci/plan.py читает только её. Новая МАЖОРНАЯ линия FFmpeg или deno — решение человека: новые библиотеки, новые флаги configure, новые результаты smoke; yt-dlp прибивает флаги deno, и мажор deno может их сломать.",
+ "min_app": "0.1.0",
+ "valid_days": 120,
+ "resign_days_left": 30,
+ "keep_old": 2,
+ "ffmpeg": {
+  "line": "9.0",
+  "known_sha256": {
+   "9.0.2": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e"
+  },
+  "macos_min": "11.0",
+  "max_macos_min_os": "12.0"
+ },
+ "macos": {
+  "_comment": "Наша LGPL-сборка ffmpeg (scripts/build-macos.sh). x86_64 — на родном Intel-раннере, пока он есть (GitHub: x86_64 macOS уходит «после ретайра образа macOS 15 осенью 2027»). План Б: runner \"macos-15\" (arm64) — 30-build-ffmpeg.sh и так собирает x86_64 в кросс-режиме; канарейка тогда идёт под Rosetta 2, а если её нет — запись остаётся без canary ok и make_manifest её НЕ подпишет. developer_dir прибивает Xcode (DEVELOPER_DIR в job build-macos): одна и та же Xcode — одни и те же байты от прогона к прогону, и любой может пересобрать и сверить sha256 (исследование: воспроизводимость побайтно при одном тулчейне). Xcode 16.4 (SDK 15.5) — умолчание обоих образов macos-15 и macos-15-intel (README образов, проверено 2026-10-21); SDK 27 с его ловушкой @rpath/libswiftCoreMedia.dylib для целей ниже 10.14.4 здесь не участвует. Образ убрал эту Xcode — сборка падает с понятной ошибкой: поднять версию здесь через PR.",
+  "targets": [
+   {
+    "platform": "macos-aarch64",
+    "arch": "arm64",
+    "runner": "macos-15",
+    "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer"
+   },
+   {
+    "platform": "macos-x86_64",
+    "arch": "x86_64",
+    "runner": "macos-15-intel",
+    "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer"
+   }
+  ]
+ },
+ "deno": {
+  "major": 2,
+  "min": "2.4.3",
+  "min_age_days": 2,
+  "macos_team_id": "2H4KBF436B",
+  "windows_signer": "Deno Land Inc.",
+  "mirror": false,
+  "_mirror_comment": "false: только upstream URL (релизы denoland неизменяемые), сумма наша. true: вторым адресом — наша копия в релизе tools-<serial> (+4 × ~40 МБ на каждое обновление deno; MIT разрешает, текст лицензии — в SOURCES.md).",
+  "targets": [
+   {
+    "platform": "macos-aarch64",
+    "runner": "macos-15"
+   },
+   {
+    "platform": "macos-x86_64",
+    "runner": "macos-15-intel"
+   },
+   {
+    "platform": "windows-x86_64",
+    "runner": "windows-2025"
+   },
+   {
+    "platform": "windows-aarch64",
+    "runner": "windows-11-arm"
+   }
+  ]
+ },
+ "windows": {
+  "repo": "BtbN/FFmpeg-Builds",
+  "line": "9.0",
+  "variant": "lgpl-shared",
+  "months_back": 3,
+  "btbn_arch": {
+   "windows-x86_64": "win64",
+   "windows-aarch64": "winarm64"
+  },
+  "known_bad": {
+   "windows-aarch64": [
+    "autobuild-2026-09-30-13-08"
+   ]
+  },
+  "_known_bad_comment": "2026-09-30 winarm64: ffmpeg-n9.0.2-17-g2a571b6068-winarm64-lgpl-shared-9.0.zip (sha256 f3133abf5c2b6ae45bd428d480cf830a9fbda3a3866dc249110e85f99f13b8ce, совпадает с checksums.sha256 релиза) падает при старте с exit 5 (llvm-strip, upstream #675, исправлено 9acad4a9 от 2026-10-03); воспроизведено в Hangover Wine (research windows-lgpl). Хранится до ~2028 — без этой строки канарейка всё равно отвергнет её, но строка экономит загрузку 54 МБ и прогон.",
+  "targets": [
+   {
+    "platform": "windows-x86_64",
+    "runner": "windows-2025"
+   },
+   {
+    "platform": "windows-aarch64",
+    "runner": "windows-11-arm"
+   }
+  ]
+ },
+ "canary_profiles": {
+  "macos": {
+   "encoders": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libopus",
+    "aac",
+    "aac_at",
+    "h264_videotoolbox",
+    "hevc_videotoolbox",
+    "prores_videotoolbox",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "prores",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_videotoolbox"
+   ],
+   "smart_cut": true
+  },
+  "windows-x86_64": {
+   "encoders": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "libopus",
+    "aac",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_mf"
+   ],
+   "smart_cut": true
+  },
+  "windows-aarch64": {
+   "_comment": "У BtbN winarm64 нет libvpx и libaom с 2024-03 (коммит 8efdbd5a): VP9 smart-cut на Windows ARM64 — известный пробел (D2).",
+   "encoders": [
+    "libsvtav1",
+    "libopus",
+    "aac",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libsvtav1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_mf"
+   ],
+   "smart_cut": false
+  }
+ }
+}

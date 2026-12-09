@@ -1,0 +1,3 @@
+# Директивы «# shellcheck source=common.sh» разрешаются от папки самого скрипта,
+# а не от текущей: shellcheck -x scripts/*.sh из корня репозитория видит common.sh.
+source-path=SCRIPTDIR

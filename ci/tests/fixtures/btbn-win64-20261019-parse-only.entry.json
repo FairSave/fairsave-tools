@@ -1,0 +1,43 @@
+{
+ "name": "ffmpeg",
+ "version": "9.0.2-btbn20261019",
+ "reports": "n9.0.2-28-g669f5ab083-20261019",
+ "platform": "windows-x86_64",
+ "min_app": "0.1.0",
+ "archive": {
+  "urls": [
+   "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-19-13-06/ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0.zip"
+  ],
+  "size": 77232683,
+  "sha256": "557513674c1628d82cad40515d75bc28d26c4730582b4029b018c4a1ff77a49c"
+ },
+ "unpacked_size": 191015245,
+ "files": {
+  "ffmpeg": "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffmpeg.exe",
+  "ffprobe": "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffprobe.exe"
+ },
+ "file_sha256": {
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/avcodec-63.dll": "019258d4eddcdc7fb8ccd60309ee009defa7d7d58c19b908a16b2c9b9a1bc6c0",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/avdevice-63.dll": "bf77d63039d610d3233dd48e9a9ea605a606732005200a7f966f3bae6e08fc60",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/avfilter-12.dll": "133adacad607c84f9d21f3067c7caa95ea946229c8ccbe5e025b4a5cb1782440",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/avformat-63.dll": "964e7cb4fc9453fc538ca4caba8647022c81f52054cade9e080ab8510cc740d3",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/avutil-61.dll": "168d69268ea75a732c94c0ac35d74b0203da09e16250bd7626577dddc796fe5f",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffmpeg.exe": "45f8120f4d03de0c140b0f955574958df73859a2d64f9f18b5f9c1f9165c15f8",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/ffprobe.exe": "b1b78608e5031ad0d6e81c9ef8ecb24a919838aaae406622bd79b94363dac5eb",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/swresample-7.dll": "e2e3ebae229519f20cb58d1f14744efcf779c3d74a4d104bd871ec9758d696ad",
+  "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0/bin/swscale-10.dll": "f0923485e586b31465a6e4b73e889adb8dfa68602b8f745df0adf719009d527e"
+ },
+ "license": "LGPL-3.0-or-later",
+ "source": "https://github.com/FFmpeg/FFmpeg/commit/669f5ab083",
+ "canary": {
+  "ok": false,
+  "skipped": true,
+  "report": null
+ },
+ "upstream": {
+  "repo": "BtbN/FFmpeg-Builds",
+  "tag": "autobuild-2026-10-19-13-06",
+  "asset": "ffmpeg-n9.0.2-28-g669f5ab083-win64-lgpl-shared-9.0.zip",
+  "describe": "n9.0.2-28-g669f5ab083"
+ }
+}

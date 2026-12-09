@@ -1,0 +1,71 @@
+{
+  "format": "fairsave-buildinfo/1",
+  "component": "ffmpeg",
+  "version": "9.0.2-fs1",
+  "ffmpeg_version": "9.0.2",
+  "platform": "macos-aarch64",
+  "license": "LGPL-2.1-or-later",
+  "about_text": "This software uses libraries from the FFmpeg project under the LGPLv2.1",
+  "configure": "--prefix=/opt/fairsave-ffmpeg --extra-version=fs1 --target-os=darwin --cc='clang -arch arm64' --extra-cflags='-mmacosx-version-min=11.0' --extra-ldflags='-mmacosx-version-min=11.0' --disable-gpl --disable-version3 --disable-nonfree --disable-autodetect --enable-pthreads --enable-videotoolbox --enable-audiotoolbox --enable-securetransport --enable-zlib --enable-bzlib --enable-iconv --extra-libs=-liconv --enable-static --disable-shared --disable-ffplay --disable-doc --disable-debug --pkg-config=pkgconf --pkg-config-flags=--static --enable-libvpx --enable-libdav1d --enable-libsvtav1 --enable-libopus --arch=aarch64",
+  "min_os": "11.0",
+  "files": {
+    "bin/ffmpeg": {
+      "sha256": "d1cf5c233291a36e4ff7014f6fa2be4d7c721cdb1af2adebf1546651d317828e",
+      "size": 29289296
+    },
+    "bin/ffprobe": {
+      "sha256": "eb79102151ef0c67829c222f98080a9b8579c296727df69e9a617deaa6a72722",
+      "size": 29098464
+    }
+  },
+  "source": {
+    "file": "ffmpeg-9.0.2.tar.xz",
+    "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+    "upstream": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+    "signature": "ffmpeg-9.0.2.tar.xz.asc",
+    "signed_by": "FCF986EA15E6E293A5644F10B4322F04D67658D8"
+  },
+  "changes": "none: unmodified upstream release (changes.diff is empty)",
+  "third_party": [
+    {
+      "name": "libvpx",
+      "version": "1.17.0",
+      "license": "BSD-3-Clause",
+      "source_file": "libvpx-1.17.0.tar.gz",
+      "sha256": "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a"
+    },
+    {
+      "name": "dav1d",
+      "version": "1.5.4",
+      "license": "BSD-2-Clause",
+      "source_file": "dav1d-1.5.4.tar.xz",
+      "sha256": "686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5"
+    },
+    {
+      "name": "SVT-AV1",
+      "version": "4.2.0",
+      "license": "BSD-3-Clause-Clear",
+      "source_file": "SVT-AV1-v4.2.0.tar.gz",
+      "sha256": "c7b13c4a84bd3751aa35fcc72be13e6875467e7c2216879251a486e5b1e4e740"
+    },
+    {
+      "name": "opus",
+      "version": "1.6.1",
+      "license": "BSD-3-Clause",
+      "source_file": "opus-1.6.1.tar.gz",
+      "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"
+    }
+  ],
+  "toolchain": {
+    "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "sdk": "27.0",
+    "developer_dir": "/Library/Developer/CommandLineTools",
+    "macos_deployment_target": "11.0",
+    "host": "macOS 27.0 arm64"
+  },
+  "build_scripts": {
+    "commit": "uncommitted",
+    "tree_sha256": "ee083b74cd2cbc8aaab236b797b4ec9f79c9e64a8ef28624cc3d2116793e2a1d",
+    "release_asset": "fairsave-tools-build-scripts-*.tar.gz (same GitHub release)"
+  }
+}

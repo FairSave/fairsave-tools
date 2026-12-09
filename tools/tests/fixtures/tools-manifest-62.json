@@ -1,0 +1,51 @@
+{
+ "format": "fairsave-tools/1",
+ "serial": 62,
+ "issued": 1792509557,
+ "expires": 1802877557,
+ "components": [
+  {
+   "name": "deno",
+   "version": "2.9.7",
+   "reports": "2.9.7",
+   "platform": "macos-aarch64",
+   "min_app": "0.1.0",
+   "archive": {
+    "size": 38469316,
+    "sha256": "5cd46d6268f6f78f5d88bdc7159d20bd44cdaa4b3303474839f87ec6fe7ae25c",
+    "urls": [
+     "https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip",
+     "http://127.0.0.1:8765/deno-aarch64-apple-darwin.zip"
+    ]
+   },
+   "unpacked_size": 80982000,
+   "files": {
+    "deno": "deno"
+   },
+   "license": "MIT",
+   "min_os": "12.0"
+  },
+  {
+   "name": "ffmpeg",
+   "version": "9.0.2-fs11",
+   "reports": "9.0.2",
+   "platform": "macos-aarch64",
+   "min_app": "0.1.0",
+   "archive": {
+    "size": 3183803,
+    "sha256": "f4956f34ed2fb85a71690c59a982519e123d797b61591e8c73d06d0232f6074d",
+    "urls": [
+     "http://127.0.0.1:8765/ffmpeg-9.0.2-fs11-static-macos-aarch64.zip"
+    ]
+   },
+   "unpacked_size": 7316484,
+   "files": {
+    "ffmpeg": "bin/ffmpeg",
+    "ffprobe": "bin/ffprobe"
+   },
+   "license": "LGPL-2.1-or-later",
+   "min_os": "11.0",
+   "source": "http://127.0.0.1:8765/ffmpeg-9.0.2.tar.xz"
+  }
+ ]
+}

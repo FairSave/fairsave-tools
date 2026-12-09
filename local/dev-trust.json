@@ -1,0 +1,14 @@
+{
+ "_comment": "DEV: корень доверия локального издателя = отладочная конфигурация приложения (src-tauri/src/tools_config.rs, mod dev: FAIRSAVE_TOOLS_MANIFEST=http://127.0.0.1:8765/tools-manifest.json). Ключ — одноразовый dev-ключ исследования (research-ffmpeg/delivery/proto/keys/dev.minisign.pub; пароль в DEV-PASSWORD.txt не секрет — потому только debug-сборки). Разрешены: адрес самого манифеста и upstream deno — ровно как в config_for().",
+ "pinned_keys": [
+  "RWQwHo4Zr4yDDsNmyDV5eZaBEiLyUcugcD3E7OjdD4ou30tvvab+CvnR"
+ ],
+ "allowed_hosts": [
+  "http://127.0.0.1:8765/",
+  "https://github.com/denoland/deno/releases/download/"
+ ],
+ "min_serial": 1,
+ "manifest_urls": [
+  "http://127.0.0.1:8765/tools-manifest.json"
+ ]
+}

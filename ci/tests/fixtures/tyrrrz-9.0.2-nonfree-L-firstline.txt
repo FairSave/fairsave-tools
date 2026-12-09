@@ -1,0 +1,1 @@
+This version of ffmpeg has nonfree parts compiled in.

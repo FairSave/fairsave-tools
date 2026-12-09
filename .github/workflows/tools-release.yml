@@ -78,7 +78,14 @@ jobs:
         with:
           python-version: "3.13"
       - name: Self-test of the CI scripts (real captured upstream data)
-        run: python -m unittest discover -s ci/tests
+        # Тесты гоняют ветки отказа, и те печатают ::warning:: — без stop-commands GitHub
+        # делал из них аннотации прогона («timed out», «unsafe member name»), неотличимые от
+        # настоящих отказов (вживую, первый прогон 09.12).
+        run: |
+          stop="$(python -c 'import secrets; print(secrets.token_hex(16))')"
+          echo "::stop-commands::$stop"
+          trap 'echo "::$stop::"' EXIT
+          python -m unittest discover -s ci/tests
       - name: The manifest users hold now (no API quota)
         run: |
           base="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
@@ -282,7 +289,7 @@ jobs:
           beat=()
           if [ "$HEARTBEAT" = true ]; then beat=(--heartbeat); fi
           python ci/make_manifest.py --current dist/current/current.json --entries dist --serial "$SERIAL" \
-            --url-prefix "$prefix" --out staging/tools-manifest.json "${beat[@]}"
+            --url-prefix "$prefix" --out staging/tools-manifest.json --require-all-targets "${beat[@]}"
       - name: The release directory with the LGPL package
         if: steps.manifest.outputs.changed == 'true'
         run: python ci/lgpl_bundle.py --manifest staging/tools-manifest.json --dist dist --out release

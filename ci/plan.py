@@ -21,7 +21,9 @@
   * deno: тег из Location первого 302 https://github.com/denoland/deno/releases/latest,
     той же мажорной версии (yt-dlp прибивает флаги deno) и не моложе pins.deno.min_age_days
     (возраст — Last-Modified ассета на CDN: deno выходит еженедельно, пусть свежий
-    релиз сначала поживёт у других);
+    релиз сначала поживёт у других). Если deno нет в выпуске хотя бы для одной цели
+    (первый выпуск, новая цель), а latest ещё свежий, — предыдущий выпуск той же мажорной,
+    который уже отлежался (теги — `git ls-remote --tags`): ждать с пустым местом нельзя;
   * Windows: теги BtbN из `git ls-remote --tags` -> последний тег каждого
     законченного месяца -> кандидаты новее прибитого, без известных плохих
     (pins.windows.known_bad); какой из них годится, решает канарейка на раннере.
@@ -50,6 +52,19 @@ def newest_ffmpeg(html, line):
     vs = set(re.findall(r'href="ffmpeg-(\d+\.\d+(?:\.\d+)*)\.tar\.xz"', html))
     ours = [v for v in vs if v == line or v.startswith(line + '.')]
     return max(ours, key=fslib.vtuple) if ours else None
+
+
+DENO_TAG = re.compile(r'^v(\d+)\.\d+\.\d+$')
+
+
+def deno_versions(tags, major):
+    """Стабильные версии deno одной мажорной из тегов (std/…, rc и прочее — мимо), новые первыми."""
+    vs = [t[1:] for t in tags if (m := DENO_TAG.match(t)) and int(m.group(1)) == major]
+    return sorted(vs, key=fslib.vtuple, reverse=True)
+
+
+def deno_asset(tag):
+    return f'https://github.com/denoland/deno/releases/download/{tag}/deno-aarch64-apple-darwin.zip'
 
 
 def ffmpeg_of(version):
@@ -107,8 +122,14 @@ def decide(cur, pins, today, now, upstream, force=None, heartbeat=False):
             deno = dn
             out['reasons'].append(f'deno {dn}' + (' (forced)' if force.get('deno') else
                                                   f': missing on {missing}' if missing else f' is newer than {sorted(set(have_dn.values()))}'))
+        elif missing and (prev := deno_fallback(upstream, pins, have_dn)):
+            # Вживую 09.12: deno 2.9.9 вышел за 15 часов до первого прогона — план ждал, и
+            # первый выпуск собирался без deno вовсе (а первый запуск приложения ждёт его).
+            deno = prev[0]
+            out['reasons'].append(f'deno {dn} waits ({days(age)} of {pins["deno"]["min_age_days"]} days old), but '
+                                  f'missing on {missing}: previous {prev[0]} ({days(prev[1])} days old)')
         elif missing or newer:
-            out['reasons'].append(f'deno {dn} waits: {age} of {pins["deno"]["min_age_days"]} days old')
+            out['reasons'].append(f'deno {dn} waits: {days(age)} of {pins["deno"]["min_age_days"]} days old')
     out['deno'] = deno
     out['deno_matrix'] = [dict(t) for t in pins['deno']['targets']] if deno else []
 
@@ -140,6 +161,24 @@ def decide(cur, pins, today, now, upstream, force=None, heartbeat=False):
     return out
 
 
+def days(age):
+    return 'unknown' if age is None else f'{age:.1f}'
+
+
+def deno_fallback(upstream, pins, have_dn):
+    """(версия, возраст) самого нового предыдущего выпуска, который уже отлежался, — или None.
+    Не ниже pins.deno.min и не ниже уже опубликованного где-либо (откат deno — только руками)."""
+    d = pins['deno']
+    for v, age in upstream.get('deno_prev', []):
+        if fslib.vtuple(v)[0] != d['major'] or not fslib.version_le(d['min'], v):
+            continue
+        if any(fslib.vtuple(v) < fslib.vtuple(h) for h in have_dn.values()):
+            return None
+        if age is not None and age >= d['min_age_days']:
+            return v, age
+    return None
+
+
 # ---------- сеть ----------
 
 def fetch_upstream(pins, want_deno_age=True):
@@ -149,8 +188,17 @@ def fetch_upstream(pins, want_deno_age=True):
     tag = fslib.tag_from_location(fslib.first_redirect('https://github.com/denoland/deno/releases/latest'))
     up['deno'] = tag.lstrip('v')
     if want_deno_age:
-        up['deno_age_days'] = asset_age_days(
-            f'https://github.com/denoland/deno/releases/download/{tag}/deno-aarch64-apple-darwin.zip')
+        up['deno_age_days'] = asset_age_days(deno_asset(tag))
+        if (up['deno_age_days'] or 0) < pins['deno']['min_age_days']:
+            # Запасные для deno_fallback: предыдущие выпуски, пока не встретится отлежавшийся (≤ 3).
+            up['deno_prev'] = []
+            for v in deno_versions(btbn.ls_remote_tags('denoland/deno'), pins['deno']['major']):
+                if fslib.vtuple(v) >= fslib.vtuple(up['deno']):
+                    continue
+                age = asset_age_days(deno_asset('v' + v))
+                up['deno_prev'].append((v, age))
+                if (age is not None and age >= pins['deno']['min_age_days']) or len(up['deno_prev']) == 3:
+                    break
     up['btbn_tags'] = btbn.ls_remote_tags(pins['windows']['repo'])
     return up
 
@@ -196,7 +244,7 @@ def main(argv=None):
     lines = [f'### tools-release plan: serial {d["serial"]} (published {d["current"]["serial"]}, '
              f'expires in {d["current"]["expires_in_days"]} days)',
              f'- upstream: FFmpeg {up.get("ffmpeg")}, deno {up.get("deno")} '
-             f'({(up.get("deno_age_days") or 0):.0f} days old), BtbN month-ends {btbn.month_end_tags(up["btbn_tags"], a.today)[:3]}']
+             f'({days(up.get("deno_age_days"))} days old), BtbN month-ends {btbn.month_end_tags(up["btbn_tags"], a.today)[:3]}']
     lines += [f'- {r}' for r in d['reasons']] or ['- nothing to do']
     lines.append(f'- publish: **{d["publish"]}**')
     fslib.gh_summary('\n'.join(lines))

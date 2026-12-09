@@ -5,6 +5,7 @@
   make_manifest.py --current current.json --entries DIR --serial N \\
                    --url-prefix https://github.com/FairSave/fairsave-tools/releases/download/tools-N/ \\
                    [--pins ci/pins.json] [--out tools-manifest.json] [--now UNIX] [--allow-uncanaried]
+                   [--require-all-targets]
   DIR/**/*.entry.json — по одной на сборку/прибитие (scripts/package.py, ci/pin_deno.py,
   ci/pin_windows.py). Рядом пишется <out>.assets.json — что обязано лечь в релиз.
 
@@ -20,6 +21,9 @@
     (их URL указывают в прежние релизы — неизменяемые, поэтому живые);
   * archive.file (наш ассет) -> URL в этом релизе; source_file -> source в этом релизе
     (LGPL 2.1 §4: исходник «из того же места», что и бинарник);
+  * --require-all-targets (CI): у каждой цели политики (pins: macos/windows — ffmpeg,
+    deno — deno) в манифесте есть запись, иначе отказ до запроса одобрения: первый запуск
+    приложения ждёт и ffmpeg, и deno (вживую 09.12 первый выпуск собирался без deno);
   * выход changed = true, только если состав отличается от опубликованного или пора
     переподписать (--heartbeat): иначе подписывать нечего (ревью r2 — кандидат BtbN,
     отвергнутый канарейкой, давал каждый день запрос одобрения на тот же состав).
@@ -129,6 +133,14 @@ def build(cur, entries, serial, prefix, pins, now, allow_uncanaried=False):
     return m, assets, {'new': len(new), 'carried': carried}
 
 
+def missing_targets(m, pins):
+    """[(имя, платформа)] целей политики, для которых в манифесте нет ни одной записи."""
+    want = [('ffmpeg', t['platform']) for t in pins['macos']['targets'] + pins['windows']['targets']]
+    want += [('deno', t['platform']) for t in pins['deno']['targets']]
+    have = {(c['name'], c['platform']) for c in m['components']}
+    return [k for k in want if k not in have]
+
+
 def content_changed(cur, m):
     """Состав отличается от опубликованного (serial, issued, expires — не в счёт; порядок
     внутри одного имени/платформы build() сохраняет, а между ними select() безразличен)."""
@@ -150,6 +162,8 @@ def main(argv=None):
                     help='local dev publisher only: accept entries whose canary did not run')
     ap.add_argument('--heartbeat', action='store_true',
                     help='re-sign the same content (plan: the manifest expires soon, or a manual heartbeat)')
+    ap.add_argument('--require-all-targets', action='store_true',
+                    help='CI: refuse a manifest that leaves a policy target without ffmpeg or deno')
     a = ap.parse_args(argv)
     if a.allow_uncanaried and os.environ.get('GITHUB_ACTIONS'):
         raise SystemExit('--allow-uncanaried is for the local dev publisher only')
@@ -159,6 +173,10 @@ def main(argv=None):
         cur = {'serial': 0, 'components': []}
     pins = fslib.load_json(a.pins)
     m, assets, stats = build(cur, load_entries(a.entries), a.serial, a.url_prefix, pins, a.now, a.allow_uncanaried)
+    gaps = missing_targets(m, pins) if a.require_all_targets else []
+    if gaps:
+        raise SystemExit('refusing a manifest without ' + ', '.join(f'{n} for {p}' for n, p in gaps)
+                         + ': the app waits for both ffmpeg and deno on first run (see the plan and pin-* jobs)')
     text = json.dumps(m, indent=1) + '\n'
     if len(text.encode()) > MAX_MANIFEST:
         raise SystemExit(f'manifest is {len(text.encode())} bytes: every app refuses above {MAX_MANIFEST}')

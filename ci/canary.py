@@ -202,8 +202,12 @@ def smart_cut(r, ffmpeg, ffprobe, work):
         ok, rc, _, err = r.run(s)
         if not ok:
             return f'smart-cut step failed (rc {rc}): {err.strip()[-200:]}'
+    # Пути в списке concat ffmpeg считает от каталога самого списка, а не от cwd: при
+    # относительном work (pin_windows: out\unpacked-…\.canary) путь удваивался, и все
+    # кандидаты win64 отвергались «Error opening input» (вживую, windows-2025, 09.12).
+    # Части лежат рядом со списком — в нём только их имена.
     with open(lst, 'w', encoding='utf-8') as f:
-        f.write(f"file '{head}'\nfile '{tail}'\n".replace('\\', '/'))
+        f.write(f"file '{os.path.basename(head)}'\nfile '{os.path.basename(tail)}'\n")
     ok, rc, _, err = r.run([ffmpeg, '-hide_banner', '-nostdin', '-y', '-v', 'error', '-f', 'concat', '-safe', '0',
                             '-i', lst, '-c', 'copy', out])
     if not ok:

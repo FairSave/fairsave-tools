@@ -7,6 +7,7 @@
   btbn-ls-remote-2026-10-21.txt, checksums-autobuild-*.sha256  git ls-remote и checksums.sha256 BtbN
   ffmpeg-releases-hrefs-2026-10-21.txt  ссылки листинга https://ffmpeg.org/releases/
   deno-latest-302-2026-10-21.txt, deno-*.sha256sum  редирект latest и файлы сумм deno 2.9.7
+  deno-ls-remote-2026-12-09.txt  git ls-remote --tags denoland/deno (последний — v2.9.9, вышел в тот день)
   entries/ffmpeg-macos-aarch64.entry.json  запись настоящей сборки fs1 (+ отметка её настоящей канарейки)
   btbn-win64-20261019-parse-only.entry.json  запись pin_windows.py по настоящему zip, канарейка НЕ запускалась
 
@@ -109,6 +110,37 @@ class Канарейка(unittest.TestCase):
         self.assertEqual(canary.license_gate(fx('macos-fs1-ffprobe-version.txt'), fx('homebrew-8.0.1-gpl-ffprobe-L.txt'), 'ffprobe'),
                          'license gate: ffprobe -L is not LGPL')
 
+    def test_smart_cut_при_относительном_каталоге(self):
+        # Вживую 09.12, windows-2025: pin_windows отдаёт канарейке out\unpacked-…\.canary, а
+        # concat ffmpeg считает пути списка от каталога самого списка — путь удваивался, и все
+        # кандидаты win64 отвергались «Error opening input». Повторено с настоящим ffmpeg на
+        # macOS (относительный work падал, абсолютный проходил). Здесь — то же правило без ffmpeg.
+        class Fake:
+            def __init__(self):
+                self.lists = []
+
+            def run(self, argv, ok_codes=(0,)):
+                if '-f' in argv and argv[argv.index('-f') + 1] == 'concat':
+                    lst = argv[argv.index('-i') + 1]
+                    with open(lst, encoding='utf-8') as f:
+                        names = [l.split("'")[1] for l in f.read().splitlines()]
+                    self.lists.append([os.path.join(os.path.dirname(lst), n) for n in names])
+                    if not all(os.path.isfile(p) for p in self.lists[-1]):
+                        return False, 254, '', 'Error opening input: No such file or directory'
+                if argv[-1] != '-':
+                    open(argv[-1], 'wb').close()
+                return True, 0, '2.6\n' if argv[0].endswith('ffprobe') else '', ''
+
+        d = tempfile.mkdtemp(prefix='fs-sc-')
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, 'out', 'unpacked-x', '.canary'))
+        cwd = os.getcwd()
+        os.chdir(d)
+        self.addCleanup(os.chdir, cwd)
+        r = Fake()
+        self.assertIsNone(canary.smart_cut(r, 'ffmpeg', 'ffprobe', os.path.join('out', 'unpacked-x', '.canary')))
+        self.assertEqual([[os.path.basename(p) for p in ps] for ps in r.lists], [['sc-head.webm', 'sc-tail.webm']])
+
     def test_ворота_версии_как_у_приложения(self):
         ours, theirs = fx('macos-fs1-version.txt'), fx('btbn-win64-version.txt')
         self.assertIsNone(canary.version_gate('ffmpeg', ours, '9.0.2-fs1'))
@@ -186,6 +218,19 @@ def published(e, url):
     return e
 
 
+def steady_manifest(expires=NOW + 100 * 86400, deno='2.9.7'):
+    """Опубликованный полный состав: ffmpeg и deno на каждой платформе."""
+    fs1 = published(fxj('entries/ffmpeg-macos-aarch64.entry.json'), 'https://x/tools-1/')
+    x86 = dict(copy.deepcopy(fs1), platform='macos-x86_64')
+    win = published(fxj('btbn-win64-20261019-parse-only.entry.json'), '')
+    win['archive']['urls'] = ['https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/a.zip']
+    arm = dict(copy.deepcopy(win), platform='windows-aarch64')
+    arm['archive']['urls'] = ['https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/b.zip']
+    denos = [{'name': 'deno', 'version': deno, 'platform': p, 'min_app': '0.1.0',
+              'archive': {'urls': ['u'], 'size': 1, 'sha256': 'a' * 64}} for p in fslib.PLATFORMS]
+    return manifest_with(fs1, x86, win, arm, *denos, expires=expires)
+
+
 class План(unittest.TestCase):
     def test_факты_upstream_из_снятых_ответов(self):
         up = upstream()
@@ -210,15 +255,7 @@ class План(unittest.TestCase):
         self.assertTrue(d['publish'])
 
     def steady(self, expires=NOW + 100 * 86400, deno='2.9.7'):
-        fs1 = published(fxj('entries/ffmpeg-macos-aarch64.entry.json'), 'https://x/tools-1/')
-        x86 = dict(copy.deepcopy(fs1), platform='macos-x86_64')
-        win = published(fxj('btbn-win64-20261019-parse-only.entry.json'), '')
-        win['archive']['urls'] = ['https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/a.zip']
-        arm = dict(copy.deepcopy(win), platform='windows-aarch64')
-        arm['archive']['urls'] = ['https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/b.zip']
-        denos = [{'name': 'deno', 'version': deno, 'platform': p, 'min_app': '0.1.0',
-                  'archive': {'urls': ['u'], 'size': 1, 'sha256': 'a' * 64}} for p in fslib.PLATFORMS]
-        return manifest_with(fs1, x86, win, arm, *denos, expires=expires)
+        return steady_manifest(expires, deno)
 
     def test_всё_свежее_публиковать_нечего(self):
         d = plan.decide(self.steady(), PINS, TODAY, NOW, upstream())
@@ -241,6 +278,25 @@ class План(unittest.TestCase):
         self.assertEqual(d['deno'], '2.9.8')
         d = plan.decide(self.steady(), PINS, TODAY, NOW, dict(up, deno='3.0.0', deno_age_days=30))
         self.assertEqual(d['deno'], '', 'мажор deno — решение человека (yt-dlp прибивает флаги)')
+
+    def test_свежий_deno_при_пустом_месте_уступает_предыдущему(self):
+        # Вживую 09.12, первый прогон в 17:59 UTC: ассет deno 2.9.9 — от 03:04 того же дня
+        # (0.6 дня), 2.9.8 — от 21.10 15:04 (49 дней). План ждал 2.9.9 два дня и не прибил
+        # deno вовсе: первый выпуск собирался без deno, а первый запуск приложения ждёт его.
+        tags = btbn.parse_ls_remote(fx('deno-ls-remote-2026-12-09.txt'))
+        self.assertEqual(plan.deno_versions(tags, 2)[:3], ['2.9.9', '2.9.8', '2.9.7'])
+        self.assertEqual(plan.deno_versions(tags, 1)[0], '1.46.3', 'std/…, v1.0.0-rc1 и чужая мажорная — мимо')
+        up = dict(upstream(), deno='2.9.9', deno_age_days=0.62, deno_prev=[('2.9.8', 49.1)])
+        d = plan.decide(dict(plan.EMPTY), PINS, TODAY, NOW, up)
+        self.assertEqual((d['deno'], len(d['deno_matrix'])), ('2.9.8', 4), d['reasons'])
+        self.assertIn('previous 2.9.8', ' '.join(d['reasons']))
+        self.assertEqual(plan.decide(self.steady(), PINS, TODAY, NOW, up)['deno'], '', 'deno есть везде — свежий ждёт')
+        d = plan.decide(dict(plan.EMPTY), PINS, TODAY, NOW, dict(up, deno_prev=[('2.9.8', 1.5)]))
+        self.assertEqual(d['deno'], '', 'предыдущий тоже свежий — ждём (выпуск без deno не соберёт make_manifest)')
+        # Отката нет: где-то опубликован 2.9.9, а запасной 2.9.8 старше — пустое место ждёт свежий.
+        cur = self.steady(deno='2.9.9')
+        cur['components'] = [c for c in cur['components'] if (c['name'], c['platform']) != ('deno', 'windows-aarch64')]
+        self.assertEqual(plan.decide(cur, PINS, TODAY, NOW, up)['deno'], '')
 
     def test_новый_ffmpeg_и_принудительный_тег_windows(self):
         d = plan.decide(self.steady(), PINS, TODAY, NOW, dict(upstream(), ffmpeg='9.0.3'))
@@ -314,6 +370,31 @@ class Манифест(unittest.TestCase):
         self.assertEqual(run(empty), 'changed=false\n')
         self.assertEqual(run(empty, '--heartbeat'), 'changed=true\n')
         self.assertEqual(run(fresh), 'changed=true\n')
+
+    def test_цель_без_ffmpeg_или_deno_не_уходит_на_одобрение(self):
+        # Вживую 09.12: план не прибил deno (2.9.9 вышел тем же утром) — первый выпуск ушёл бы
+        # на одобрение без deno, а первый запуск приложения ждёт его на каждой платформе.
+        full = steady_manifest()
+        self.assertEqual(make_manifest.missing_targets(full, PINS), [])
+        no_deno = dict(full, components=[c for c in full['components'] if c['name'] != 'deno'])
+        self.assertEqual(make_manifest.missing_targets(no_deno, PINS),
+                         [('deno', p) for p in ('macos-aarch64', 'macos-x86_64', 'windows-x86_64', 'windows-aarch64')])
+        no_arm = dict(full, components=[c for c in full['components']
+                                        if (c['name'], c['platform']) != ('ffmpeg', 'windows-aarch64')])
+        self.assertEqual(make_manifest.missing_targets(no_arm, PINS), [('ffmpeg', 'windows-aarch64')])
+        # CI отказывает с флагом; местный издатель (собирает только этот Mac) зовёт без него.
+        d = tempfile.mkdtemp(prefix='fs-mm-gaps-')
+        self.addCleanup(shutil.rmtree, d)
+        current = os.path.join(d, 'current.json')
+        fslib.dump_json(dict(no_deno, serial=5), current)
+        args = ['--current', current, '--entries', self.entries_dir(), '--serial', '6', '--url-prefix', self.PREFIX,
+                '--out', os.path.join(d, 'tools-manifest.json'), '--now', str(NOW)]
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'GITHUB_OUTPUT': os.path.join(d, 'gh-output'), 'GITHUB_ACTIONS': ''}):
+            with self.assertRaises(SystemExit) as e:
+                make_manifest.main(args + ['--require-all-targets'])
+            self.assertIn('without deno for macos-aarch64, deno for macos-x86_64', str(e.exception))
+            self.assertEqual(make_manifest.main(args), 0)
 
     def test_serial_не_сходится_с_планом(self):
         with self.assertRaises(SystemExit):

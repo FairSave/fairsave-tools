@@ -417,6 +417,15 @@ jobs:
       - name: Draft, upload everything, then publish as latest (immutable)
         run: |
           tag="tools-${SERIAL}"
+          # Черновик этого же выпуска от упавшей попытки publish — с частью файлов (tools-1,
+          # 10.12: GitHub не принял пустой changes.diff). Его убираем, иначе второй черновик с
+          # тем же тегом, и `edit` ниже мог бы опубликовать старый. Опубликованный не трогаем:
+          # тег у него есть, `create` упадёт — serial обязан расти.
+          for _ in 1 2 3 4 5; do
+            [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ] || break
+            echo "removing the draft $tag left by a failed publish"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+          done
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "$tag" --notes-file release/NOTES.md
           find release -maxdepth 1 -type f ! -name NOTES.md -print0 |

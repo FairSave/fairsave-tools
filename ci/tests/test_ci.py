@@ -696,6 +696,26 @@ class Прочее(unittest.TestCase):
             self.assertEqual(in_ci[k], ci[k])
         self.assertEqual(in_ci['build_scripts']['tree_sha256'], local['build_scripts']['tree_sha256'])
 
+    def test_в_релизе_нет_пустых_файлов(self):
+        # publish tools-1 (10.12): GitHub не принял пустой changes.diff — «HTTP 400: Bad
+        # Content-Length», уже после одобрения. Строка вместо пустоты, пустое ловит make-manifest
+        self.assertTrue(lgpl_bundle.CHANGES_DIFF.startswith(b'No changes') and lgpl_bundle.CHANGES_DIFF.endswith(b'\n'))
+        d = tempfile.mkdtemp()
+        try:
+            for name, data in (('a.zip', b'x'), ('changes.diff', lgpl_bundle.CHANGES_DIFF), ('NOTES.md', b'')):
+                with open(os.path.join(d, name), 'wb') as f:
+                    f.write(data)
+            os.mkdir(os.path.join(d, 'sub'))
+            self.assertEqual(lgpl_bundle.empty_files(d), ['NOTES.md'])
+            # Ноль изменений и для git: строка текста — патч без изменений, как пустой файл
+            if shutil.which('git'):
+                subprocess.run(['git', 'init', '-q', d], check=True)
+                r = subprocess.run(['git', '-C', d, 'apply', '--allow-empty', '--check', 'changes.diff'],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        finally:
+            shutil.rmtree(d)
+
     def test_архив_скриптов_побайтно_одинаков(self):
         d1, d2 = tempfile.mkdtemp(), tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d1)

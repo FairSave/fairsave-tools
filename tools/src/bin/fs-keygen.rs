@@ -68,6 +68,11 @@ fn main() {
         .to_box(Some(&format!("FairSave tools {name} key {id}")))
         .unwrap_or_else(|e| die(&format!("secret key box: {e}")))
         .into_string();
+    // Enter на оба вопроса minisign — пустой пароль, и ключ записан бы открытым: секрет
+    // пароля в CI его не откроет («Wrong password for that key»). Отказ — до записи файлов.
+    if fairsave_tools::has_no_password(&sk_text) {
+        die("the password is empty: the key would be stored unprotected. Run again and type a password (input is hidden; mind the keyboard layout)");
+    }
     let pk_text = kp.pk.to_box().unwrap_or_else(|e| die(&format!("public key box: {e}"))).into_string();
     write_new(&sk_path, &sk_text, 0o600);
     write_new(&pk_path, &pk_text, 0o644);

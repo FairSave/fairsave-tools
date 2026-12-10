@@ -14,7 +14,8 @@
   * §0 «complete source ... plus the scripts used to control compilation and installation»:
     fairsave-tools-build-scripts-<id>.tar.gz — scripts/, ci/, workflow, LICENSES/ ровно
     того коммита, которым собрано (детерминированный tar: одинаковое дерево = одинаковые байты);
-  * строка configure — configure-<version>-<platform>.txt; changes.diff — пустой (FFmpeg не правим);
+  * строка configure — configure-<version>-<platform>.txt; changes.diff — без изменений (FFmpeg не
+    правим): одна строка об этом, потому что пустой файл GitHub в релиз не принимает;
   * исходники и лицензии КАЖДОЙ сторонней библиотеки (libvpx, dav1d, SVT-AV1, opus — BSD,
     их тексты обязательны) — архивы из BUILDINFO third_party, тексты — в zip/LICENSES/;
   * SOURCES.md — фраза для окна «О программе», фраза для сайта и таблица файлов с sha256.
@@ -50,6 +51,19 @@ def find(dists, name):
             if name in files:
                 hits.append(os.path.join(root, name))
     return hits
+
+
+# Изменений в FFmpeg нет, но пустой changes.diff GitHub в релиз не принимает: HTTP 400 «Bad
+# Content-Length» — publish tools-1 (10.12) упал на нём уже после одобрения. Строка текста —
+# тот же ноль изменений: `git apply --allow-empty` берёт её так же, как пустой файл.
+CHANGES_DIFF = (b'No changes: FFmpeg is built from the unmodified upstream source published in this release, '
+                b'so the diff is empty (this line is here because GitHub does not accept empty release files).\n')
+
+
+def empty_files(out):
+    """Пустые файлы каталога релиза: GitHub их не загрузит, а publish упал бы после одобрения."""
+    return sorted(n for n in os.listdir(out)
+                  if os.path.isfile(os.path.join(out, n)) and os.path.getsize(os.path.join(out, n)) == 0)
 
 
 def find_one(dists, name, sha256=None):
@@ -165,9 +179,10 @@ def main(argv=None):
         for name, (sha, what) in sorted(sources.items()):
             src, got = find_one(a.dist, name, sha)
             put(src, name, what, got)
-        with open(os.path.join(a.out, 'changes.diff'), 'w', encoding='utf-8'):
-            pass  # FFmpeg не изменён: diff пустой (чек-лист ffmpeg.org/legal.html требует сам файл)
-        rows.append(('changes.diff', 0, fslib.sha256_bytes(b''), 'changes to FFmpeg: none (empty)'))
+        # FFmpeg не изменён (чек-лист ffmpeg.org/legal.html требует сам файл): см. CHANGES_DIFF
+        with open(os.path.join(a.out, 'changes.diff'), 'wb') as f:
+            f.write(CHANGES_DIFF)
+        rows.append(('changes.diff', len(CHANGES_DIFF), fslib.sha256_bytes(CHANGES_DIFF), 'changes to FFmpeg: none'))
         sname, count = scripts_tarball(a.repo, a.out)
         rows.append((sname, os.path.getsize(os.path.join(a.out, sname)),
                      fslib.sha256_file(os.path.join(a.out, sname)), f'build scripts of this release ({count} files)'))
@@ -179,6 +194,9 @@ def main(argv=None):
 
     write_sources_md(a.out, m, rows, lgpl)
     write_notes_md(a.out, m, rows)
+    empty = empty_files(a.out)
+    if empty:
+        raise SystemExit(f'empty release files (GitHub refuses them on upload, after the approval): {empty}')
     print(json.dumps({'serial': m['serial'], 'files': len(rows) + 3, 'lgpl_builds': len(lgpl)}))
     return 0
 

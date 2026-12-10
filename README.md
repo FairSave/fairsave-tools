@@ -67,6 +67,14 @@ tools/target/release/fs-keygen ~/fairsave-keys ci        # спросит пар
 tools/target/release/fs-keygen ~/fairsave-keys backup    # другой пароль
 ```
 
+Ввод пароля скрыт: что легло в пароль при вставке ⌘V (старый буфер, пробел на конце), не
+видно. Пустой пароль (Enter на оба вопроса) `fs-keygen` не примет. Сразу после — проверить,
+что пароль открывает ключ (спросит его так же скрыто; ничего не подписывает):
+
+```sh
+tools/target/release/fs-sign --check ~/fairsave-keys/ci.minisign.key
+```
+
 Каждый запуск печатает строку `PIN THIS (public, base64): RWQ…` — это открытый ключ.
 `fs-keygen` отказывается работать в CI и не перезаписывает существующие ключи;
 секретный файл получает права `0600`.
@@ -82,8 +90,22 @@ Settings → Environments → **New environment** `release`:
 - **Required reviewers**: вы. «Prevent self-review» — выключено (вы единственный ревьюер).
 - **Deployment branches and tags**: Selected branches → `main`.
 - **Environment secrets**:
-  - `TOOLS_MINISIGN_KEY` — всё содержимое `~/fairsave-keys/ci.minisign.key` (обе строки);
-  - `TOOLS_MINISIGN_PASSWORD` — пароль ключа CI.
+  - `TOOLS_MINISIGN_KEY` — всё содержимое `~/fairsave-keys/ci.minisign.key`, обе строки
+    («untrusted comment: …» и сам ключ). Надёжнее не через буфер обмена, а файлом целиком:
+    `gh secret set TOOLS_MINISIGN_KEY --env release --repo FairSave/fairsave-tools < ~/fairsave-keys/ci.minisign.key`.
+    Одна строка из двух — отказ `sign` «the secret key has one line…» (в tools-1 так и было);
+  - `TOOLS_MINISIGN_PASSWORD` — пароль ключа CI: тот, что вы дважды вводили в `fs-keygen … ci`.
+    Не файл — ни ключ, ни `.pub` (во второй попытке tools-1 туда попал файл, и `sign` ответил
+    только «Wrong password for that key»; теперь fs-sign называет это прямо). Надёжнее всего —
+    одним вводом: пароль проверяется на ключе и тот же уходит в секрет, без формы GitHub, где
+    лишний перевод строки или пробел не видно (zsh; в истории терминала пароля не остаётся):
+
+    ```sh
+    read -rs 'PW?Пароль ключа CI: '; echo
+    FS_MINISIGN_PASSWORD="$PW" tools/target/release/fs-sign --check ~/fairsave-keys/ci.minisign.key \
+      && printf '%s' "$PW" | gh secret set TOOLS_MINISIGN_PASSWORD --env release --repo FairSave/fairsave-tools
+    unset PW
+    ```
 
 ### 4. Прибить ключи и адрес — здесь и в приложении (одни и те же значения)
 
@@ -168,6 +190,15 @@ deno на 4 платформах. Затем:
   GitHub убрал эту Xcode из образа. В `ci/pins.json` → `macos.targets[].developer_dir`
   впишите версию из списка в логе (README образов runner-images), PR, затем `force_ffmpeg`.
   Новая Xcode = новые байты: это новая сборка с новой меткой `fs<serial>`, как и должно быть.
+- **`publish` упал на загрузке файлов**: черновик `tools-N` остаётся с частью файлов, `latest`
+  не тронут — пользователи его не видят. Повтор (`gh run rerun <id> --failed`) удаляет черновик
+  сам и загружает всё заново; опубликованный выпуск он не трогает.
+- **`sign` упал с «Wrong password for that key»**: пароль не открывает ключ из секрета.
+  Проверьте у себя: `tools/target/release/fs-sign --check ~/fairsave-keys/ci.minisign.key`.
+  «OK … pinned first» — пароль верный, неверен секрет: задайте его одним вводом (шаг 3).
+  Пароль не подходит и не вспоминается (ввод скрыт и в fs-keygen) — до первого выпуска это
+  ничего не стоит: новый ключ CI (`fs-keygen ~/fairsave-keys ci2`), его открытый ключ —
+  первым в `ci/trust.json` вместо старого, оба секрета заново, новый запуск.
 - **Ключ CI скомпрометирован**: удалите секреты окружения; новые манифесты подписывайте
   резервным ключом офлайн (`FS_MINISIGN_PASSWORD=… fs-sign backup.minisign.key tools-manifest.json`);
   сгенерируйте новый ключ CI и выпустите версию приложения с новой парой прибитых ключей.
@@ -225,7 +256,9 @@ shellcheck -x scripts/*.sh local/*.sh tools/sync-verifier.sh
 LGPL 2.1 §4: исходник — «из того же места», что и бинарник. Поэтому в том же релизе:
 
 - `ffmpeg-<версия>.tar.xz` + `.asc` (подпись upstream) — тот же файл и та же sha256, что в
-  `BUILDINFO.json` внутри zip; FFmpeg не изменён, `changes.diff` пустой;
+  `BUILDINFO.json` внутри zip; FFmpeg не изменён — в `changes.diff` одна строка об этом (пустой
+  файл GitHub в релиз не принимает: «HTTP 400: Bad Content-Length»; `git apply --allow-empty`
+  берёт строку так же, как пустой файл);
 - исходники libvpx, dav1d, SVT-AV1, opus (их BSD-тексты — в `LICENSES/` внутри zip);
 - `fairsave-tools-build-scripts-<коммит>.tar.gz` — скрипты, которыми собрано (детерминированный архив);
 - `configure-<версия>-<платформа>.txt`, `BUILDINFO-…json`, отчёты канареек;

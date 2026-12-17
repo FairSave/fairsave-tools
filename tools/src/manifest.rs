@@ -1,30 +1,25 @@
 //! Подписанный манифест управляемых компонентов (ffmpeg + ffprobe, deno).
 //!
 //! Цепочка доверия — та же форма, что у yt-dlp в deps.rs, но корень свой:
-//!   публичные ключи minisign, вкомпилированные в приложение (два: ключ CI и
-//!   офлайн-запасной)
+//!   ключи minisign, вкомпилированные в приложение (ключ CI и офлайн-запасной)
 //!     -> подпись над СЫРЫМИ байтами tools-manifest.json (проверяется ДО разбора)
 //!       -> serial в подписанном комментарии (подпись не переставить на другой файл)
 //!         -> пол serial (старый подписанный манифест не подсунуть повторно)
 //!           -> точные размер и sha256 архива, URL только из белого списка
 //!             -> проба бинарника с лицензионным шлюзом (в managed.rs)
 //!
-//! Модуль самодостаточен (serde, serde_json, minisign-verify, thiserror) —
-//! намеренно: издатель (fairsave-tools, fs-verify) проверяет манифест ТЕМ ЖЕ
-//! кодом перед публикацией, копией этого файла. Расхождение верификаторов
-//! означало бы манифест, который CI пропустил, а приложения отвергли.
+//! Модуль самодостаточен (serde, serde_json, minisign-verify, thiserror) намеренно:
+//! издатель (fairsave-tools, fs-verify) проверяет манифест копией этого файла, и
+//! расхождение дало бы манифест, который CI пропустил, а приложения отвергли.
 //!
-//! Формат — прототип research-ffmpeg/delivery (ci/localrun/tools-manifest.json):
-//! поля, которых здесь нет, serde пропускает — новый издатель не ломает старые
-//! приложения.
+//! Неизвестные поля serde пропускает: новый издатель не ломает старые приложения.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const FORMAT: &str = "fairsave-tools/1";
 
-/// Манифест — килобайты (прототип: 1228 байт на два компонента). Больше —
-/// отказ ДО разбора: 300-килобайтный подписанный файл отвергнут в прототипе.
+/// Манифест — килобайты; больше — отказ ДО разбора.
 pub const MAX_MANIFEST: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
@@ -73,9 +68,8 @@ pub struct Entry {
     pub platform: String,
     /// Старое приложение пропускает запись и берёт следующую для того же имени.
     pub min_app: String,
-    /// Самая старая ОС, на которой бинарник стартует (macOS: minos из
-    /// LC_BUILD_VERSION, у deno 2.9.7 — 12.0). Сборка без MACOSX_DEPLOYMENT_TARGET
-    /// несёт версию ХОСТА — замерено 27.0.
+    /// Самая старая ОС, на которой бинарник стартует (macOS: minos из LC_BUILD_VERSION;
+    /// сборка без MACOSX_DEPLOYMENT_TARGET несёт версию ОС машины CI).
     #[serde(default)]
     pub min_os: Option<String>,
     pub archive: Archive,
@@ -84,8 +78,7 @@ pub struct Entry {
     pub unpacked_size: u64,
     /// Логическое имя -> путь внутри архива ("ffprobe" -> "bin/ffprobe").
     pub files: BTreeMap<String, String>,
-    /// Путь внутри архива -> sha256 файла. Необязательно: архив и так закреплён
-    /// своим sha256; нужно, когда файлы берутся по одному (Range из zip BtbN).
+    /// Путь внутри архива -> sha256 файла. Необязательно: архив закреплён и своим sha256.
     #[serde(default)]
     pub file_sha256: BTreeMap<String, String>,
     #[serde(default)]
@@ -125,17 +118,12 @@ impl Trust {
             .iter()
             .map(|k| minisign_verify::PublicKey::from_base64(k.trim()).map_err(|e| ManifestError::Key(e.to_string())))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            keys,
-            min_serial,
-            allowed_prefixes: allowed_prefixes.iter().map(|s| s.to_string()).collect(),
-        })
+        Ok(Self { keys, min_serial, allowed_prefixes: allowed_prefixes.iter().map(|s| s.to_string()).collect() })
     }
 
-    /// Строгая проверка без разбора URL: префикс из белого списка и после него —
-    /// только безопасные символы, без «..», «%», «?», «@», «:» и пустых сегментов.
-    /// Иначе `…/releases/download/../../../чужой/репозиторий/…` прошёл бы
-    /// строковую проверку, а после нормализации ушёл бы в чужой репозиторий.
+    /// Строгая проверка без разбора URL: префикс из белого списка, после него — только
+    /// безопасные символы, без «..», «%», «?», «@», «:» и пустых сегментов. Иначе
+    /// `…/download/../../../чужой/репозиторий/…` после нормализации ушёл бы в чужой репозиторий.
     pub fn url_allowed(&self, url: &str) -> bool {
         self.allowed_prefixes.iter().any(|p| {
             p.ends_with('/')
@@ -174,8 +162,7 @@ pub fn verify_signature(bytes: &[u8], sig_text: &str, trust: &Trust) -> Result<S
     Err(ManifestError::BadSignature("no pinned key verifies the manifest".into()))
 }
 
-/// Сначала подпись, затем размер разбора, формат и serial. Байтам до подписи
-/// не верится ничего.
+/// Сначала размер и подпись, затем разбор, формат и serial: байтам до подписи не верится ничего.
 pub fn accept(
     bytes: &[u8],
     sig_text: &str,
@@ -287,8 +274,8 @@ pub fn check_entry(e: &Entry, trust: &Trust) -> Result<(), String> {
     Ok(())
 }
 
-/// Ошибки публикации, которые приложение отвергло бы, — до загрузки в релиз.
-/// Пусто — можно публиковать. Это и есть «тот же код», которым CI проверяет себя.
+/// Ошибки публикации, которые приложение отвергло бы, — для CI издателя до загрузки
+/// в релиз. Пусто — можно публиковать.
 pub fn lint(m: &Manifest, trust: &Trust) -> Vec<String> {
     let mut p = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -304,11 +291,15 @@ pub fn lint(m: &Manifest, trust: &Trust) -> Vec<String> {
             p.push(format!("{id}: {why}"));
         }
         if e.platform.starts_with("macos") && e.min_os.is_none() {
-            p.push(format!("{id}: macOS entry without min_os (a build without MACOSX_DEPLOYMENT_TARGET carries the CI host's OS)"));
+            p.push(format!(
+                "{id}: macOS entry without min_os (a build without MACOSX_DEPLOYMENT_TARGET carries the CI host's OS)"
+            ));
         }
         if e.name == "ffmpeg" {
             if !(e.files.contains_key("ffmpeg") && e.files.contains_key("ffprobe")) {
-                p.push(format!("{id}: ffmpeg entry must ship ffmpeg AND ffprobe (yt-dlp takes ffprobe from ffmpeg's dir)"));
+                p.push(format!(
+                    "{id}: ffmpeg entry must ship ffmpeg AND ffprobe (yt-dlp takes ffprobe from ffmpeg's dir)"
+                ));
             }
             if e.license.as_deref() != Some("LGPL-2.1-or-later") && e.license.as_deref() != Some("LGPL-3.0-or-later") {
                 p.push(format!("{id}: ffmpeg must be LGPL, got {:?}", e.license));
@@ -411,11 +402,11 @@ mod tests {
 
     #[test]
     fn настоящий_манифест_прототипа_принимается_ключом_dev() {
-        // Байты и подпись — ровно те, что CI-прогон прототипа выложил на dev-сервер
-        // (research-ffmpeg/delivery/ci/localrun, serial 62, ключ keys/dev.minisign.pub)
+        // Настоящие байты и подпись CI-прогона прототипа (serial 62, ключ dev)
         let bytes = include_bytes!("../tests/fixtures/tools-manifest-62.json");
         let sig = include_str!("../tests/fixtures/tools-manifest-62.json.minisig");
-        let trust = Trust::new(&["RWQwHo4Zr4yDDsNmyDV5eZaBEiLyUcugcD3E7OjdD4ou30tvvab+CvnR"], 1, &[DEV, DENO_UPSTREAM]).unwrap();
+        let trust = Trust::new(&["RWQwHo4Zr4yDDsNmyDV5eZaBEiLyUcugcD3E7OjdD4ou30tvvab+CvnR"], 1, &[DEV, DENO_UPSTREAM])
+            .unwrap();
         let (m, fresh) = accept(bytes, sig, &trust, 0, NOW).unwrap();
         assert_eq!(m.serial, 62);
         assert_eq!(fresh, Freshness::Fresh);
@@ -426,7 +417,6 @@ mod tests {
         let ff = select(&m, "ffmpeg", "macos-aarch64", "0.1.0", "27.0").unwrap();
         assert_eq!(ff.files["ffprobe"], "bin/ffprobe");
         assert!(lint(&m, &trust).is_empty(), "{:?}", lint(&m, &trust));
-        // Перевёрнутый байт — та же подпись больше не сходится
         let mut bad = bytes.to_vec();
         bad[10] ^= 1;
         assert!(matches!(accept(&bad, sig, &trust, 0, NOW), Err(ManifestError::BadSignature(_))));
@@ -450,7 +440,6 @@ mod tests {
         let s = Signer::new();
         let (old, old_sig) = signed(&s, &manifest(20, vec![]));
         let t = s.trust(1, &[DEV]);
-        // Уже приняли 29 — подписанный 20 больше не годится
         let err = accept(&old, &old_sig, &t, 29, NOW).unwrap_err();
         assert!(matches!(err, ManifestError::Replay { got: 20, floor: 29 }), "{err}");
         // Пол из сборки приложения действует и при первом запуске
@@ -462,7 +451,6 @@ mod tests {
 
     #[test]
     fn подпись_не_переставить_на_другой_манифест() {
-        // Подпись с комментарием serial=99 приложена к манифесту serial 31
         let s = Signer::new();
         let bytes = serde_json::to_vec(&manifest(31, vec![])).unwrap();
         let sig = s.sign(&bytes, "fairsave-tools serial=99");
@@ -501,12 +489,17 @@ mod tests {
 
     #[test]
     fn url_только_из_белого_списка() {
-        let t = Signer::new().trust(1, &[DEV, DENO_UPSTREAM, "https://github.com/fairsave/fairsave-tools/releases/download/"]);
+        let t = Signer::new()
+            .trust(1, &[DEV, DENO_UPSTREAM, "https://github.com/fairsave/fairsave-tools/releases/download/"]);
         assert!(t.url_allowed("http://127.0.0.1:8765/ffmpeg-9.0.2-fs11-static-macos-aarch64.zip"));
-        assert!(t.url_allowed("https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip"));
+        assert!(
+            t.url_allowed("https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip")
+        );
         assert!(!t.url_allowed("https://evil.example.com/ffmpeg.zip"));
         // Префикс как строка совпал бы, а после нормализации запрос ушёл бы в чужой репозиторий
-        assert!(!t.url_allowed("https://github.com/fairsave/fairsave-tools/releases/download/../../../evil/repo/releases/download/x.zip"));
+        assert!(!t.url_allowed(
+            "https://github.com/fairsave/fairsave-tools/releases/download/../../../evil/repo/releases/download/x.zip"
+        ));
         assert!(!t.url_allowed("https://github.com/fairsave/fairsave-tools/releases/download/%2e%2e/x.zip"));
         assert!(!t.url_allowed("https://github.com/fairsave/fairsave-tools/releases/download/tools-1//x.zip"));
         assert!(!t.url_allowed("http://127.0.0.1:8765/x.zip?redirect=https://evil.example.com"));
@@ -530,7 +523,7 @@ mod tests {
 
     #[test]
     fn старая_ос_получает_запись_которая_запустится() {
-        // deno 2.9.7 собран с minos 12.0 (vtool, живой замер): macOS 11 его не получает
+        // deno 2.9.7 собран с minos 12.0: macOS 11 его не получает
         let mut new = entry("deno", "2.9.7", DENO_UPSTREAM);
         new.min_os = Some("12.0".into());
         let mut old = entry("deno", "2.4.0", DENO_UPSTREAM);
@@ -556,7 +549,9 @@ mod tests {
         let t = Signer::new().trust(1, &[DEV]);
         let mut e = entry("ffmpeg", "9.0.2-fs1", "http://127.0.0.1:8765/x.zip");
         assert!(check_entry(&e, &t).is_ok());
-        for evil in ["../../../bin/sh", "/bin/sh", "bin/../../x", "C:\\Windows\\x.exe", "bin\\..\\x", "./ffmpeg", "bin//ffmpeg"] {
+        for evil in
+            ["../../../bin/sh", "/bin/sh", "bin/../../x", "C:\\Windows\\x.exe", "bin\\..\\x", "./ffmpeg", "bin//ffmpeg"]
+        {
             e.files.insert("ffmpeg".into(), evil.into());
             assert!(check_entry(&e, &t).is_err(), "{evil}");
         }

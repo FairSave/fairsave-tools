@@ -1,16 +1,12 @@
 #!/bin/bash
-# Скачать и проверить ВСЕ исходники сборки в $SRC:
-#   * FFmpeg: подпись GPG обязана быть от прибитого отпечатка (VALIDSIG), плюс
-#     SHA-256, если он известен заранее;
-#   * libvpx, dav1d, SVT-AV1, opus, nasm, pkgconf: прибитые SHA-256.
-# Эти же файлы потом уходят в релиз как «соответствующий исходный код» (LGPL 2.1 §4,
-# ffmpeg.org/legal.html: «distribute the source ... even if unmodified»).
+# Скачать в $SRC и проверить все исходники сборки: FFmpeg — подписью прибитого ключа, библиотеки и
+# инструменты — прибитыми SHA-256 (common.sh). Эти же файлы уходят в релиз.
 # Использование: scripts/00-fetch-sources.sh
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "$0")/common.sh"
 GPG="${GPG:-$(find_gpg || true)}"
-[ -n "$GPG" ] && [ -x "$GPG" ] || { echo "gpg not found (set GPG=/path/to/gpg)" >&2; exit 1; }
+[ -x "$GPG" ] || { echo "gpg not found (set GPG=/path/to/gpg)" >&2; exit 1; }
 export GPG
 clean_env "$0" "$@"
 
@@ -19,15 +15,11 @@ cd "$SRC"
 [ -f "$TB" ] || { curl -fsSL --retry 3 -o "$TB.part" "https://ffmpeg.org/releases/$TB"; mv "$TB.part" "$TB"; }
 curl -fsSL --retry 3 -o "$TB.asc" "https://ffmpeg.org/releases/$TB.asc"
 
-# gpgv, а не gpg --verify: ему не нужен gpg-agent и состояние в GNUPGHOME.
-# (Живая находка: gpg --import в длинном каталоге сборки падает с «can't connect
-# to the gpg-agent: File name too long» — путь сокета длиннее 104 байт macOS.)
+# gpgv, а не gpg --verify: без gpg-agent, чей сокет не помещается в длинный путь каталога сборки
 GPGV="$(dirname "$GPG")/gpgv"
 [ -x "$GPGV" ] || { echo "gpgv not found next to $GPG" >&2; exit 1; }
-export GNUPGHOME="$FS_BUILD_ROOT/gnupg"   # --show-keys ничего не пишет в ~/.gnupg
+export GNUPGHOME="$FS_BUILD_ROOT/gnupg"
 rm -rf "$GNUPGHOME"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
-# Сначала проверяем сам файл ключа: в репозитории должен лежать именно ключ с
-# прибитым отпечатком (подмену файла в PR видно по красной сборке).
 keyfpr="$("$GPG" --batch --with-colons --show-keys "$FFMPEG_KEY_FILE" 2>/dev/null | awk -F: '/^fpr:/{print $10; exit}')"
 if [ "$keyfpr" != "$FFMPEG_KEY_FPR" ]; then
   echo "scripts/keys: key fingerprint is '$keyfpr', expected $FFMPEG_KEY_FPR" >&2
@@ -35,8 +27,7 @@ if [ "$keyfpr" != "$FFMPEG_KEY_FPR" ]; then
 fi
 "$GPG" --batch --dearmor < "$FFMPEG_KEY_FILE" > "$GNUPGHOME/ffmpeg-release.gpg"
 status="$("$GPGV" --keyring "$GNUPGHOME/ffmpeg-release.gpg" --status-fd 1 "$TB.asc" "$TB" 2>/dev/null || true)"
-# VALIDSIG <отпечаток подписавшего ключа> ... <отпечаток основного ключа>: подпись
-# может быть сделана подключом, поэтому принимаем совпадение в первом или последнем поле.
+# VALIDSIG <чем подписано> … <основной ключ>: подписать мог и подключ
 if ! awk -v fpr="$FFMPEG_KEY_FPR" '$1=="[GNUPG:]" && $2=="VALIDSIG" && ($3==fpr || $NF==fpr) {ok=1} END {exit !ok}' <<<"$status"; then
   echo "GPG: no VALID signature by $FFMPEG_KEY_FPR on $TB" >&2
   echo "$status" >&2

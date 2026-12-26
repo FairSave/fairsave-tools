@@ -1,12 +1,10 @@
 #!/bin/bash
-# Запустить локального издателя: http://127.0.0.1:8765/ поверх $FS_LOCAL_ROOT/www.
-# Идемпотентно: уже запущен — просто говорит об этом. Журнал — $FS_LOCAL_ROOT/serve.log.
+# Отдать выпуски локального издателя на http://127.0.0.1:8765/; журнал — .local/serve.log.
 #
-#   local/start.sh                    обычная скорость
-#   FS_THROTTLE=400000 local/start.sh 400 КБ/с — проверить прерывание и докачку (Range)
+#   local/start.sh
+#   FS_THROTTLE=400000 local/start.sh   не быстрее 400 КБ/с: обрыв и докачка
 #
-# Приложение (debug-сборка) смотрит сюда так:
-#   FAIRSAVE_TOOLS_MANIFEST=http://127.0.0.1:8765/tools-manifest.json
+# Отладочная сборка приложения: FAIRSAVE_TOOLS_MANIFEST=http://127.0.0.1:8765/tools-manifest.json
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(dirname "$HERE")"
@@ -14,9 +12,11 @@ ROOT="${FS_LOCAL_ROOT:-$REPO/.local}"
 PORT="${FS_PORT:-8765}"
 PID="$ROOT/serve.pid"
 LOG="$ROOT/serve.log"
+# Номер из файла мог достаться другой программе
+running() { [ -f "$PID" ] && ps -o command= -p "$(cat "$PID")" 2>/dev/null | grep -qF "$HERE/serve.py"; }
 [ -f "$ROOT/www/tools-manifest.json" ] || { echo "nothing to serve: run local/publish.py first ($ROOT/www)" >&2; exit 1; }
 
-if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then
+if running; then
   echo "already running: pid $(cat "$PID"), http://127.0.0.1:$PORT/ (serial $(python3 -c "import json;print(json.load(open('$ROOT/www/tools-manifest.json'))['serial'])"))"
   exit 0
 fi

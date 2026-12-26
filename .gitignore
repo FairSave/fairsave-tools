@@ -2,6 +2,12 @@
 /.build/
 /.local/
 /tools/target/
+# Рабочие каталоги шагов CI
+/current/
+/dist/
+/out/
+/release/
+/tools-manifest.json
 # Python
 __pycache__/
 *.pyc

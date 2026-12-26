@@ -1,8 +1,2 @@
-# tools/src/manifest.rs — байт-в-байт копия src-tauri/src/manifest.rs приложения FairSave.
-# Здесь его не правят: правка делается в приложении, затем
-#   tools/sync-verifier.sh <путь к репозиторию FairSave>          (копирует и пересчитывает)
-#   tools/sync-verifier.sh --check <путь к репозиторию FairSave>  (только сверить, код 1 при расхождении)
-# Тест lib.rs «проверка_манифеста_байт_в_байт_как_в_приложении» сверяет сумму ниже.
-sha256 265341c37fce25a356fc11ba0f0989a5874cbfe4aa25e9113164b106f5b773e6
-from src-tauri/src/manifest.rs (+ the fixtures it include_bytes!)
-synced 2026-12-17
+# Сумма копии: пишет tools/sync-verifier.sh, сверяет тест lib.rs. Правки — только в приложении.
+sha256 50dc64a92e403d68f8583811a21779735c37cb9eb40ae8e475aae3369c99d7d2

@@ -1,12 +1,8 @@
 #!/bin/bash
-# Какой манифест «опубликован» сейчас (то, что отдаёт latest/download): скопировать
-# www/tools-<serial>/tools-manifest.json(.minisig) в корень www атомарно (копия + rename).
-# Сервер перезапускать не нужно.
+# Какой выпуск «опубликован»: его манифест копируется в корень www. Сервер перезапускать не нужно.
 #
-#   local/use.sh 1    исходная установка: ffmpeg <версия>-fs1 + deno
-#   local/use.sh 2    обновление: ffmpeg <версия>-fs2 (приложение обновит в фоне)
-#   local/use.sh 3    серверный откат: снова <версия>-fs1, но serial 3 (желаемое состояние)
-#   local/use.sh      показать, что опубликовано
+#   local/use.sh 1|2|3   первая установка, обновление или откат (local/publish.py)
+#   local/use.sh         что опубликовано сейчас
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${FS_LOCAL_ROOT:-$(dirname "$HERE")/.local}"
@@ -25,9 +21,7 @@ S="$1"
 for f in tools-manifest.json tools-manifest.json.minisig; do
   cp "$W/tools-$S/$f" "$W/.$f.tmp"
 done
-# Между двумя rename есть окно: приложение, попавшее в него, получит пару из разных
-# serial, отвергнет её (bad signature) и возьмёт снова при следующей синхронизации.
-# У настоящего релиза GitHub такого окна нет: latest переключается одной публикацией.
+# Между двумя mv приложение может взять пару из разных выпусков — отвергнет её и придёт снова
 mv "$W/.tools-manifest.json.minisig.tmp" "$W/tools-manifest.json.minisig"
 mv "$W/.tools-manifest.json.tmp" "$W/tools-manifest.json"
 live

@@ -1,29 +1,14 @@
 #!/bin/bash
 # Переменные этого файла читают скрипты, которые его подключают (source).
 # shellcheck disable=SC2034
-# Общие настройки LGPL-сборки ffmpeg/ffprobe для macOS. Подключается остальными
-# скриптами этой папки (source), сам по себе ничего не делает.
+# Общие настройки LGPL-сборки ffmpeg и ffprobe для macOS; сами скрипты подключают его через source.
 #
-# Происхождение: research-ffmpeg/macos-lgpl/scripts (проверено вживую на M3,
-# FFmpeg 9.0.2: arm64 ≈ 3 мин, x86_64 кросс ≈ 4.5 мин; 9.1 с готовыми зависимостями — 105 с). Что изменено для CI:
-#   * корень сборки задаётся FS_BUILD_ROOT, а не папкой репозитория;
-#   * MACOSX_DEPLOYMENT_TARGET=11.0 для ОБЕИХ архитектур (спека §3). В исследовании
-#     x86_64 собирался под 10.15 из-за ловушки SDK 27 (ниже 10.14.4 линкер пишет
-#     @rpath/libswiftCoreMedia.dylib) — 11.0 выше этой границы, а приложение всё
-#     равно требует 12.0 из-за deno;
-#   * в бинарнике нет путей сборщика. В исследовательской сборке их было 61
-#     (59 путей исходников SVT-AV1 через __FILE__, строки configure у libvpx и
-#     FFmpeg) — они делали сборку невоспроизводимой на другой машине и выдавали
-#     имя пользователя. Теперь: зависимости ставятся с нейтральным prefix
-#     /opt/fairsave-deps через DESTDIR, pkg-config видит их через
-#     PKG_CONFIG_SYSROOT_DIR, __FILE__ обрезается -ffile-prefix-map, а строка
-#     configure у FFmpeg не содержит ни одного абсолютного пути;
-#   * версия сборки (fs<serial>) вшивается через --extra-version: yt-dlp -v
-#     печатает «ffmpeg 9.0.2-fs12», и по заголовку видно, какая сборка активна.
+# В бинарниках нет ни одного пути сборщика: они сделали бы сборку невоспроизводимой и выдали бы его
+# машину. Зависимости ставятся с нейтральным prefix через DESTDIR, pkg-config видит их через
+# PKG_CONFIG_SYSROOT_DIR, __FILE__ обрезает -ffile-prefix-map.
 #
-# Каждый шаг перезапускается в вычищенном окружении (clean_env): без Homebrew в
-# PATH и без чужих CFLAGS/PKG_CONFIG_PATH, иначе в бинарник молча попадает
-# dylib из Homebrew или GPL-библиотека.
+# Каждый шаг перезапускает себя в чистом окружении (clean_env): без Homebrew в PATH и чужих CFLAGS —
+# иначе в бинарник молча попадёт библиотека, которой там не место.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,32 +21,16 @@ LOGS="$FS_BUILD_ROOT/logs"
 DIST="$FS_BUILD_ROOT/dist"    # то, что уходит в релиз
 mkdir -p "$SRC" "$BUILD" "$OUT" "$TOOLS/bin" "$LOGS" "$DIST"
 
-# Версия FFmpeg приходит из плана CI (ci/plan.py → FFMPEG_VERSION). Подлинность
-# проверяется ВСЕГДА подписью GPG с прибитым отпечатком; FFMPEG_SHA256 — второй,
-# необязательный замок. Без плана (локальная сборка, local/publish.py) и версия, и замок —
-# из политики ci/pins.json: самая новая версия её линии с известной суммой. Раньше здесь
-# было своё «9.0.2», и после смены линии локальная сборка разошлась бы с CI.
-pins_ffmpeg() {
-  "${PYTHON:-python3}" - "$REPO/ci/pins.json" "$@" <<'PY'
-import json, re, sys
-f = json.load(open(sys.argv[1], encoding='utf-8'))['ffmpeg']
-known = f.get('known_sha256', {})
-if sys.argv[2] == 'version':
-    line = f['line']
-    vs = [v for v in known if v == line or v.startswith(line + '.')]
-    print(max(vs, key=lambda v: [int(x) for x in re.findall(r'\d+', v)]) if vs else '')
-else:
-    print(known.get(sys.argv[3], ''))
-PY
-}
-FFMPEG_VERSION="${FFMPEG_VERSION:-$(pins_ffmpeg version)}"
-[ -n "$FFMPEG_VERSION" ] || { echo "ci/pins.json: no known_sha256 for the ffmpeg line; set FFMPEG_VERSION" >&2; exit 64; }
-FFMPEG_SHA256="${FFMPEG_SHA256:-$(pins_ffmpeg sha256 "$FFMPEG_VERSION")}"
-# package.py и 40-smoke.sh — отдельные процессы: без export они видели бы своё умолчание.
-export FFMPEG_VERSION FFMPEG_SHA256
-# «FFmpeg release signing key», отпечаток опубликован на ffmpeg.org/download.html.
-# Сам ключ лежит в репозитории (scripts/keys), а не качается рядом с подписью:
-# ключ, скачанный с того же сервера, что и архив, замкнул бы доверие само на себя.
+# Политика — в ci/pins.json. План CI называет версию FFmpeg сам; без него — самая новая версия
+# линии с известной суммой. Подпись GPG проверяется всегда, сумма — второй замок.
+policy() { "${PYTHON:-python3}" "$REPO/ci/policy.py" "$@"; }
+FFMPEG_VERSION="${FFMPEG_VERSION:-$(policy ffmpeg-version)}"
+FFMPEG_SHA256="${FFMPEG_SHA256:-$(policy ffmpeg-sha256 "$FFMPEG_VERSION")}"
+# Самая старая macOS, на которой бинарники обязаны запуститься: без явного значения это версия
+# системы сборщика
+FS_MACOS_MIN="$(policy macos-min)"
+# «FFmpeg release signing key» с ffmpeg.org/download.html. Ключ лежит в репозитории: скачанный с
+# того же сервера, что и архив, он замкнул бы доверие само на себя.
 FFMPEG_KEY_FPR=FCF986EA15E6E293A5644F10B4322F04D67658D8
 FFMPEG_KEY_FILE="$REPO/scripts/keys/ffmpeg-release-signing-key.asc"
 
@@ -80,20 +49,21 @@ DEPS_PREFIX=/opt/fairsave-deps
 # Нейтральный prefix самого FFmpeg (попадает в -buildconf), ставим через DESTDIR.
 FFMPEG_PREFIX=/opt/fairsave-ffmpeg
 
+# Время сборки — у всех одно: SVT-AV1 вшивает __DATE__ и __TIME__, ar пишет время в .a, а те же входы
+# должны давать те же байты
+export SOURCE_DATE_EPOCH=1577836800 ZERO_AR_DATE=1
+
 JOBS="$(sysctl -n hw.ncpu)"
 
-# Самая старая macOS, на которой бинарники обязаны стартовать. Без явного
-# MACOSX_DEPLOYMENT_TARGET бинарник получает minos ХОСТА (вживую: 27.0) и не
-# запускается у пользователей — fs-verify ловит это политикой --max-macos-min-os.
-# CI задаёт MACOSX_DEPLOYMENT_TARGET в окружении job (спека §3) — он и становится полом.
-FS_MACOS_MIN="${FS_MACOS_MIN:-${MACOSX_DEPLOYMENT_TARGET:-11.0}}"
-
-# Метка сборки: fs<serial>. CI берёт serial будущего манифеста из плана.
+# Метка сборки, fs<serial>: её печатает `ffmpeg -version`, и видно, какая сборка работает
 FS_BUILD_LABEL="${FS_BUILD_LABEL:-fs0}"
 case "$FS_BUILD_LABEL" in
   fs[0-9]*) ;;
   *) echo "FS_BUILD_LABEL must look like fs<number>, got '$FS_BUILD_LABEL'" >&2; exit 64 ;;
 esac
+
+# package.py — отдельный процесс
+export FS_BUILD_ROOT FS_BUILD_LABEL FFMPEG_VERSION FFMPEG_KEY_FPR VPX_V DAV1D_V SVT_V OPUS_V
 
 # arm64 → aarch64: так платформу называет приложение (std::env::consts::ARCH).
 manifest_arch() {
@@ -104,14 +74,11 @@ manifest_arch() {
   esac
 }
 
-# Перезапуск вызывающего скрипта в вычищенном окружении (один раз). Выживают
-# только перечисленные ручки; CFLAGS, LIBRARY_PATH, PKG_CONFIG_PATH и PATH
-# Homebrew отбрасываются.
+# Перезапуск вызывающего скрипта в чистом окружении (один раз): остаются только эти переменные.
 clean_env() {
   if [ -z "${FS_CLEAN_ENV:-}" ]; then
     local keep=() v
-    for v in FS_BUILD_ROOT FFMPEG_VERSION FFMPEG_SHA256 FS_MACOS_MIN FS_BUILD_LABEL \
-             FS_CROSS FS_MIN_APP GPG PYTHON DEVELOPER_DIR; do
+    for v in FS_BUILD_ROOT FS_BUILD_LABEL FFMPEG_VERSION FFMPEG_SHA256 GPG PYTHON DEVELOPER_DIR; do
       if [ -n "${!v:-}" ]; then keep+=("$v=${!v}"); fi
     done
     exec env -i FS_CLEAN_ENV=1 HOME="$HOME" TERM=dumb LANG=C LC_ALL=C \
@@ -150,16 +117,15 @@ fetch() {
   sha256_check "$SRC/$file" "$sum"
 }
 
-# Ворота «никаких путей сборщика в бинарнике»: корень сборки, домашняя папка и
-# типичные корни CI. Всё это делает сборку невоспроизводимой и раскрывает
-# машину сборщика.
-no_builder_paths() { # бинарник...
+# Ни путей сборщика, ни дня сборки (с SOURCE_DATE_EPOCH в __DATE__ — 2020 год)
+no_builder_traces() { # бинарник...
   local f hits
   for f in "$@"; do
-    hits="$(strings -a "$f" | grep -c -F -e "$FS_BUILD_ROOT" -e "$HOME/" -e "/Users/runner/" -e "/private/var/folders/" || true)"
-    if [ "$hits" != 0 ]; then
-      echo "FAIL: $f contains $hits builder path string(s):" >&2
-      strings -a "$f" | grep -F -e "$FS_BUILD_ROOT" -e "$HOME/" -e "/Users/runner/" -e "/private/var/folders/" | head -5 >&2
+    hits="$(strings -a "$f" | grep -F -e "$FS_BUILD_ROOT" -e "$HOME/" -e /Users/runner/ -e /private/var/folders/ \
+      -e "$(date '+%b %e %Y')" || true)"
+    if [ -n "$hits" ]; then
+      echo "FAIL: $f contains traces of the builder:" >&2
+      head -5 <<<"$hits" >&2
       return 1
     fi
   done

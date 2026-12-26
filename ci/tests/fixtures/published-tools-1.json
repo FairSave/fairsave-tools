@@ -1,0 +1,220 @@
+{
+ "format": "fairsave-tools/1",
+ "serial": 1,
+ "issued": 1796886521,
+ "expires": 1807254521,
+ "components": [
+  {
+   "name": "ffmpeg",
+   "version": "9.1-fs1",
+   "reports": "9.1-fs1",
+   "platform": "macos-aarch64",
+   "min_app": "0.1.0",
+   "min_os": "11.0",
+   "archive": {
+    "urls": [
+     "https://github.com/FairSave/fairsave-tools/releases/download/tools-1/ffmpeg-9.1-fs1-macos-aarch64.zip"
+    ],
+    "size": 27244405,
+    "sha256": "5cef1e0f8ee758e5c01de0871800ad38d3000c66c0b9a9aa8e5db21c107212e6"
+   },
+   "unpacked_size": 58100722,
+   "files": {
+    "ffmpeg": "bin/ffmpeg",
+    "ffprobe": "bin/ffprobe"
+   },
+   "file_sha256": {
+    "bin/ffmpeg": "d1128fead1297b7424c401eb47590926a1bd913664d9a517e6e15e281337c6aa",
+    "bin/ffprobe": "5cb8588b655d6344a5b006fc790fce59b1bcefab829124caee6b9f06b6e83074"
+   },
+   "license": "LGPL-2.1-or-later",
+   "source": "https://github.com/FairSave/fairsave-tools/releases/download/tools-1/ffmpeg-9.1.tar.xz"
+  },
+  {
+   "name": "ffmpeg",
+   "version": "9.1-fs1",
+   "reports": "9.1-fs1",
+   "platform": "macos-x86_64",
+   "min_app": "0.1.0",
+   "min_os": "11.0",
+   "archive": {
+    "urls": [
+     "https://github.com/FairSave/fairsave-tools/releases/download/tools-1/ffmpeg-9.1-fs1-macos-x86_64.zip"
+    ],
+    "size": 32297388,
+    "sha256": "033293baeba85402ba1db6157568fba5de35ccf8f5311572c9bf8d6d8d35cff8"
+   },
+   "unpacked_size": 76805536,
+   "files": {
+    "ffmpeg": "bin/ffmpeg",
+    "ffprobe": "bin/ffprobe"
+   },
+   "file_sha256": {
+    "bin/ffmpeg": "2cdc042a2e4c629d45f1a0724c3c327f9507f85cf62820448983672aa5e99515",
+    "bin/ffprobe": "2da282817d9b23b6bb611cdfe67caff16bc3e1f699f0ee52fff9afdb207da056"
+   },
+   "license": "LGPL-2.1-or-later",
+   "source": "https://github.com/FairSave/fairsave-tools/releases/download/tools-1/ffmpeg-9.1.tar.xz"
+  },
+  {
+   "name": "ffmpeg",
+   "version": "9.1-btbn20261130",
+   "reports": "n9.1-7-gb19b76de55-20261130",
+   "platform": "windows-x86_64",
+   "min_app": "0.1.0",
+   "archive": {
+    "urls": [
+     "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip"
+    ],
+    "size": 82792900,
+    "sha256": "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7"
+   },
+   "unpacked_size": 202025974,
+   "files": {
+    "ffmpeg": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/ffmpeg.exe",
+    "ffprobe": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/ffprobe.exe"
+   },
+   "file_sha256": {
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avcodec-63.dll": "5d63eaf7bf12296f446f312941913a77ca8b8d70e306a2fdeeddac1a44d9c901",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avdevice-63.dll": "4fe17f51949dbde9fc08e3d8c695e0fa3429c260241e3aae51a16d2295ac4390",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avfilter-12.dll": "28b43e91112e5b1ecbb158cdcefa680b29f349686dad907ff1b94ee8b870d854",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avformat-63.dll": "f77d4dd6336ff681dc06dc59fb2614ab509b74ad7868fccd7d29f04c1fbd28c9",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avutil-61.dll": "fba5a5e5ece08519a1b6709e91684752a42d360fcca48c0d32b232a65c7d6622",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/ffmpeg.exe": "dad2a1d12c583d300302b7ae800b18c862272023e1e8e1530df9e9ed02191a44",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/ffprobe.exe": "5197b2ea04338057856e05115f3a2a4f50d598bc860beb488baef559bc4f224e",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/swresample-7.dll": "58e17294bf566bb83948688b8209432c0a6f1c6a79d11cf51c11f7b648872159",
+    "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/swscale-10.dll": "061ea3bb6bdcb01349e38f4040a9539585102bc629d76f480bf4989e8658fa27"
+   },
+   "license": "LGPL-3.0-or-later",
+   "source": "https://github.com/FFmpeg/FFmpeg/commit/b19b76de55"
+  },
+  {
+   "name": "ffmpeg",
+   "version": "9.1-btbn20261130",
+   "reports": "n9.1-7-gb19b76de55-20261130",
+   "platform": "windows-aarch64",
+   "min_app": "0.1.0",
+   "archive": {
+    "urls": [
+     "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1.zip"
+    ],
+    "size": 59335387,
+    "sha256": "91171f33f07b04caa67289f8b84f95f67f33ced6a508def30188d635eb081a8e"
+   },
+   "unpacked_size": 133637626,
+   "files": {
+    "ffmpeg": "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/ffmpeg.exe",
+    "ffprobe": "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/ffprobe.exe"
+   },
+   "file_sha256": {
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/avcodec-63.dll": "fdb76c41a69f039a10fc2eb286612d795061ea20320497afef4a127dd28ab303",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/avdevice-63.dll": "ad3d54ad26dac829ed346fe5f9e32218c80767f655e1d81bfe54bbf7367bcfb6",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/avfilter-12.dll": "f9058125d8f6752d1eff3e68173abdd78e9b59f7af56164e4b549e27a892704f",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/avformat-63.dll": "d6de245e8a165951117cfb9f4e7584fa3398e67feb98b269dcd9f8452cab1720",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/avutil-61.dll": "98b050a42646bceb1c99c3f71c31c674ed87bad67125560f3f73fe5b4f7f5eab",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/ffmpeg.exe": "53232e77b0f58e42c5a5a993a204df7a8a617eb97a26de4fa77701296d25ce7e",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/ffprobe.exe": "f6da919c16a80d90320da798d6445d523b29e3096369735e6a035959474e2089",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/swresample-7.dll": "57943de1e1f5956c8293364a98cf95c379bfe1767c89f637216c56d3cd121e81",
+    "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1/bin/swscale-10.dll": "0c913144ec493aa95dc747b925b98ba26b5c4ea483392c081c561d60b77c9ae6"
+   },
+   "license": "LGPL-3.0-or-later",
+   "source": "https://github.com/FFmpeg/FFmpeg/commit/b19b76de55"
+  },
+  {
+   "name": "deno",
+   "version": "2.9.8",
+   "reports": "2.9.8",
+   "platform": "macos-aarch64",
+   "min_app": "0.1.0",
+   "min_os": "12.0",
+   "archive": {
+    "urls": [
+     "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-apple-darwin.zip"
+    ],
+    "size": 38770795,
+    "sha256": "9f0bf660393da2eaff044cdc7444cb08c73f235849b61d224d825a194ce7c98e"
+   },
+   "unpacked_size": 81512928,
+   "files": {
+    "deno": "deno"
+   },
+   "file_sha256": {
+    "deno": "d1e99265e5e6ee096c5780d88ff7d3e6cfdf33b1953a118b4889cab8ca6980ba"
+   },
+   "license": "MIT",
+   "source": "https://github.com/denoland/deno/tree/v2.9.8",
+   "macos_team_id": "2H4KBF436B"
+  },
+  {
+   "name": "deno",
+   "version": "2.9.8",
+   "reports": "2.9.8",
+   "platform": "macos-x86_64",
+   "min_app": "0.1.0",
+   "min_os": "12.0",
+   "archive": {
+    "urls": [
+     "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-apple-darwin.zip"
+    ],
+    "size": 42797031,
+    "sha256": "4b2f5edd2639b7470f034238b321d7002d8dfb4726d8558f52c17afac370eb2c"
+   },
+   "unpacked_size": 98799200,
+   "files": {
+    "deno": "deno"
+   },
+   "file_sha256": {
+    "deno": "5d206ba69742549cc161db06e86f1d93c5622e1dbc8ba9d15a618e538fbc92f4"
+   },
+   "license": "MIT",
+   "source": "https://github.com/denoland/deno/tree/v2.9.8",
+   "macos_team_id": "2H4KBF436B"
+  },
+  {
+   "name": "deno",
+   "version": "2.9.8",
+   "reports": "2.9.8",
+   "platform": "windows-x86_64",
+   "min_app": "0.1.0",
+   "archive": {
+    "urls": [
+     "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip"
+    ],
+    "size": 42917472,
+    "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf"
+   },
+   "unpacked_size": 98081568,
+   "files": {
+    "deno": "deno.exe"
+   },
+   "file_sha256": {
+    "deno.exe": "924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266"
+   },
+   "license": "MIT",
+   "source": "https://github.com/denoland/deno/tree/v2.9.8"
+  },
+  {
+   "name": "deno",
+   "version": "2.9.8",
+   "reports": "2.9.8",
+   "platform": "windows-aarch64",
+   "min_app": "0.1.0",
+   "archive": {
+    "urls": [
+     "https://github.com/denoland/deno/releases/download/v2.9.8/deno-aarch64-pc-windows-msvc.zip"
+    ],
+    "size": 41163152,
+    "sha256": "b413b92b735b50c198e8fe3b85af1aa50e29d5f72e229aab701d132286e14cef"
+   },
+   "unpacked_size": 89512224,
+   "files": {
+    "deno": "deno.exe"
+   },
+   "file_sha256": {
+    "deno.exe": "40d161bc35657cc7432a2e3832290922939cd63fddd29f66db2261d291e42478"
+   },
+   "license": "MIT",
+   "source": "https://github.com/denoland/deno/tree/v2.9.8"
+  }
+ ]
+}

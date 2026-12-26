@@ -1,54 +1,40 @@
 #!/bin/bash
-# Проверка манифеста у издателя — байт-в-байт копия приложения. Этот скрипт
-# копирует её из репозитория FairSave (или только сверяет) и пересчитывает сумму
-# в src/manifest.rs.sync, которую сверяет тест lib.rs.
+# Скопировать проверку манифеста из приложения: у издателя она та же байт в байт, чтобы CI не
+# подписал того, что приложение отвергнет. Сумму в src/manifest.rs.sync сверяет тест lib.rs. Копия,
+# а не общий крейт, — чтобы репозитории не зависели друг от друга. Заодно сверяет ключи и адреса:
+# ci/trust.json — то же, что вкомпилировано в приложение.
 #
-#   tools/sync-verifier.sh <путь к репозиторию FairSave>           скопировать + cargo test
-#   tools/sync-verifier.sh --check <путь к репозиторию FairSave>   только сверить (код 1 — разошлись)
-#
-# Почему копия, а не общий крейт: репозиторий инструментов публичный и живёт в
-# отдельной организации (снос одного не сносит другой), а приложение — нет;
-# ссылка из одного в другой связала бы их снова. Копия + сумма + векторы
-# согласия (testdata/agreement) дают ту же гарантию без связи.
+#   tools/sync-verifier.sh <репозиторий FairSave>           скопировать и прогнать тесты
+#   tools/sync-verifier.sh --check <репозиторий FairSave>   только сверить: код 1 — разошлись
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")" && pwd)"
+cd "$(dirname "$0")"
 check=0
 if [ "${1:-}" = --check ]; then check=1; shift; fi
-APP="${1:?usage: sync-verifier.sh [--check] <FairSave repo>}"
-SRC="$APP/src-tauri/src/manifest.rs"
-FIX="$APP/src-tauri/tests/fixtures"
-[ -f "$SRC" ] || { echo "no $SRC" >&2; exit 2; }
+app="${1:?usage: sync-verifier.sh [--check] <FairSave repo>}/src-tauri"
 
-ours="$(shasum -a 256 "$HERE/src/manifest.rs" | cut -d' ' -f1)"
-theirs="$(shasum -a 256 "$SRC" | cut -d' ' -f1)"
-if [ "$check" = 1 ]; then
-  rc=0
-  if [ "$ours" = "$theirs" ]; then
-    echo "manifest.rs: identical ($ours)"
-  else
-    echo "manifest.rs DIFFERS: tools $ours, app $theirs"; rc=1
-    diff -u "$HERE/src/manifest.rs" "$SRC" | head -40 || true
+# manifest.rs и всё, что он подключает из фикстур приложения
+files=(src/manifest.rs)
+while read -r f; do files+=("tests/fixtures/$f"); done < <(
+  grep -oE 'include_(bytes|str)!\("\.\./tests/fixtures/[^"]+' "$app/src/manifest.rs" | sed 's|.*/||' | sort -u)
+
+rc=0
+diff -u --label ci/trust.json --label "the app, PRODUCTION" \
+  <(jq -r '(.manifest_urls + .pinned_keys + .allowed_urls)[]' ../ci/trust.json) \
+  <(sed -n '/^const PRODUCTION/,/^};/p' "$app/src/supply/config.rs" | grep -oE '^[^/]*"[^"]+"' | cut -d'"' -f2) || rc=1
+for f in "${files[@]}"; do
+  if [ "$check" = 0 ]; then
+    cp "$app/$f" "$f"
+  elif ! diff -u "$f" "$app/$f"; then
+    rc=1
   fi
-  # фикстуры, которые manifest.rs подключает include_bytes!
-  for f in tools-manifest-62.json tools-manifest-62.json.minisig; do
-    if ! cmp -s "$HERE/tests/fixtures/$f" "$FIX/$f"; then echo "fixture $f DIFFERS"; rc=1; fi
-  done
-  exit $rc
+done
+if [ "$check" = 1 ]; then
+  [ "$rc" = 0 ] && echo "identical: ci/trust.json ${files[*]}"
+  exit "$rc"
 fi
-
-cp "$SRC" "$HERE/src/manifest.rs"
-mkdir -p "$HERE/tests/fixtures"
-# Всё, что manifest.rs подключает через include_bytes!/include_str!, едет вместе с ним.
-grep -o 'include_\(bytes\|str\)!("\.\./tests/fixtures/[^"]*")' "$SRC" | sed 's/.*fixtures\/\([^"]*\)".*/\1/' | sort -u |
-  while read -r f; do cp "$FIX/$f" "$HERE/tests/fixtures/$f"; done
-tmp="$(mktemp "$HERE/src/manifest.rs.sync.XXXXXX")"
+[ "$rc" = 0 ] || exit 1
 {
-  sed -n '1,/^# Тест lib.rs/p' "$HERE/src/manifest.rs.sync"
-  echo "sha256 $theirs"
-  echo "from src-tauri/src/manifest.rs (+ the fixtures it include_bytes!)"
-  echo "synced $(date -u +%Y-%m-%d)"
-} > "$tmp"
-mv "$tmp" "$HERE/src/manifest.rs.sync"
-echo "copied manifest.rs ($theirs) from $APP"
-echo "running the publisher tests against it (agreement vectors included)..."
-cd "$HERE" && cargo test --quiet
+  echo "# Сумма копии: пишет tools/sync-verifier.sh, сверяет тест lib.rs. Правки — только в приложении."
+  echo "sha256 $(shasum -a 256 src/manifest.rs | cut -d' ' -f1)"
+} > src/manifest.rs.sync
+cargo test --quiet

@@ -1,45 +1,24 @@
 #!/usr/bin/env python3
-"""Прибить официальный deno одной платформы к манифесту — на раннере ЭТОЙ платформы.
+"""Прибить официальный deno: наша сумма, подпись издателя, запуск с флагами yt-dlp.
 
-Использование:
-  pin_deno.py --version 2.9.7 --platform macos-aarch64 --out DIR [--cache DIR] [--min-app 0.1.0]
-Пишет в DIR: <asset>.zip и deno-<platform>.entry.json (заготовка записи манифеста).
-Первый URL записи — upstream (github.com/denoland/deno, релизы неизменяемые), сумма — наша.
-pins.json deno.mirror = true добавляет вторым адресом нашу копию в релизе tools-<serial>
-(MIT это разрешает, текст лицензии — в SOURCES.md релиза и в окне «О программе»).
+  pin_deno.py --version 2.9.8 --platform macos-aarch64 --out DIR [--mirror]
 
-Что проверяется (research js-runtime, всё вживую):
-  * sha256 архива считаем САМИ; upstream .sha256sum — только сверка транспорта.
-    На macOS это формат sha256sum, на Windows — вывод PowerShell Format-List
-    («\\r\\nAlgorithm : SHA256\\r\\nHash : E020F3E2…», заглавные): приложение upstream-
-    файлы сумм не читает никогда, читает их только этот скрипт;
-  * `deno --version` печатает «deno <версия>»;
-  * ТОЧНЫЙ набор флагов, которым yt-dlp 2026.08.19 зовёт deno (run --ext=js
-    --no-code-cache --no-prompt --no-remote --no-lock --node-modules-dir=none
-    --no-config --no-npm --cached-only -): yt-dlp прибивает флаги, и мажорная версия
-    deno, выкинувшая хоть один, сломала бы каждое решение n-челленджа;
-  * подпись: macOS — Developer ID «Deno Land Inc.» команды 2H4KBF436B (codesign -R);
-    Windows — Authenticode с RDN O=Deno Land Inc. (Get-AuthenticodeSignature). Подпись —
-    ДО первого запуска (ревью r2): иначе подменённый бинарник успевал исполниться на
-    раннере и, например, положить powershell.exe в текущий каталог, который голое имя
-    «powershell» у CreateProcess находит раньше System32;
-  * macOS: minos из бинарника (vtool) -> min_os записи (deno 2.9.7 = 12.0).
+Работает на раннере этой же платформы. Пишет DIR/deno-<platform>.entry.json; с --mirror (локальный
+издатель) — ещё и сам архив: он станет вторым адресом записи.
 """
 import argparse
-import json
 import os
-import platform as host_platform
+import platform as host
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import entry as manifest_entry  # noqa: E402
-import fslib  # noqa: E402
+import archive
+import canary
+import fslib
+import policy
+from entry import make_entry
 
 ASSETS = {
     'macos-aarch64': 'deno-aarch64-apple-darwin.zip',
@@ -47,145 +26,109 @@ ASSETS = {
     'windows-x86_64': 'deno-x86_64-pc-windows-msvc.zip',
     'windows-aarch64': 'deno-aarch64-pc-windows-msvc.zip',
 }
-YTDLP_DENO_FLAGS = ['run', '--ext=js', '--no-code-cache', '--no-prompt', '--no-remote', '--no-lock',
-                    '--node-modules-dir=none', '--no-config', '--no-npm', '--cached-only', '-']
+# Ровно с ними yt-dlp зовёт deno: исчезнет хоть один — встанет каждое решение задач YouTube
+YTDLP_FLAGS = ['run', '--ext=js', '--no-code-cache', '--no-prompt', '--no-remote', '--no-lock',
+               '--node-modules-dir=none', '--no-config', '--no-npm', '--cached-only', '-']
 
 
-def parse_upstream_sha256(text, asset):
-    """Сумма из upstream-файла: формат sha256sum ИЛИ PowerShell Format-List (Windows-релизы deno)."""
-    m = re.search(r'^\s*Hash\s*:\s*([0-9A-Fa-f]{64})\s*$', text, re.M)
-    if m:
-        return m.group(1).lower()
-    for line in text.splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 2 and re.fullmatch(r'[0-9A-Fa-f]{64}', parts[0]) and parts[-1].lstrip('*') == asset:
-            return parts[0].lower()
-        if len(parts) == 1 and re.fullmatch(r'[0-9A-Fa-f]{64}', parts[0]):
-            return parts[0].lower()
-    raise ValueError(f'no sha256 for {asset} in upstream checksum file: {text[:200]!r}')
+def host_platform():
+    system = {'Darwin': 'macos', 'Windows': 'windows'}.get(host.system(), host.system().lower())
+    arch = host.machine().lower()
+    return f'{system}-{ {"arm64": "aarch64", "amd64": "x86_64"}.get(arch, arch) }'
 
 
-def host_platform_name():
-    os_name = {'Darwin': 'macos', 'Windows': 'windows', 'Linux': 'linux'}.get(host_platform.system(), '?')
-    arch = host_platform.machine().lower()
-    arch = {'arm64': 'aarch64', 'amd64': 'x86_64', 'x64': 'x86_64'}.get(arch, arch)
-    return f'{os_name}-{arch}'
+def upstream_sha256(text, asset):
+    """Сумма издателя: «<сумма>  <файл>» у macOS, вывод PowerShell «Hash : <СУММА>» у Windows."""
+    m = (re.search(rf'^([0-9a-fA-F]{{64}})\s+\*?{re.escape(asset)}\s*$', text, re.M)
+         or re.search(r'^\s*Hash\s*:\s*([0-9a-fA-F]{64})\s*$', text, re.M))
+    if not m:
+        raise SystemExit(f'no sha256 of {asset} in {text[:200]!r}')
+    return m.group(1).lower()
 
 
-def smoke(deno, version, work):
-    env = dict(os.environ, DENO_DIR=os.path.join(work, 'deno-dir'), DENO_NO_UPDATE_CHECK='1', NO_COLOR='1')
-    # Свой каталог, а не корень checkout: даже проверенному бинарнику там делать нечего
-    out = subprocess.run([deno, '--version'], capture_output=True, text=True, timeout=120, env=env, cwd=work)
-    first = out.stdout.splitlines()[0] if out.stdout else ''
-    if out.returncode != 0 or not first.startswith(f'deno {version}'):
-        raise SystemExit(f'deno --version: rc {out.returncode} {first!r} {out.stderr.strip()[-200:]}')
-    js = 'console.log(JSON.stringify({ok: 1 + 1}))\n'
-    run = subprocess.run([deno] + YTDLP_DENO_FLAGS, input=js, capture_output=True, text=True, timeout=120, env=env, cwd=work)
-    if run.returncode != 0 or run.stdout.strip() != '{"ok":2}':
-        raise SystemExit(f'deno with the yt-dlp flag set: rc {run.returncode} out {run.stdout!r} err {run.stderr.strip()[-300:]}')
-    return first
+def powershell():
+    """Полный путь: голое имя CreateProcess ищет сначала в текущем каталоге."""
+    return os.path.join(os.environ.get('SystemRoot', 'C:\\Windows'),
+                        'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
 
-def powershell_exe():
-    """Абсолютный путь: голое «powershell» CreateProcess ищет и в текущем каталоге — раньше System32."""
-    root = os.environ.get('SystemRoot') or os.environ.get('windir') or 'C:\\Windows'
-    return os.path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-
-
-def subject_has_org(subject, org):
-    """O=<org> — отдельным RDN, а не подстрокой: «O=Deno Land Inc. Evil» и «XO=…» — не он."""
-    return any(part.strip() == f'O={org}' for part in subject.split(','))
-
-
-def check_signature(deno, plat, pins, cwd=None):
-    if plat.startswith('macos'):
+def check_signature(deno, platform, pins, cwd):
+    """Подпись издателя — та же, что проверит приложение."""
+    if platform.startswith('macos'):
         team = pins['deno']['macos_team_id']
-        req = f'=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
-        r = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R', req, deno], capture_output=True, text=True)
+        rule = f'=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
+        r = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '-R', rule, deno], capture_output=True, text=True)
         if r.returncode != 0:
-            raise SystemExit(f'codesign: deno is not signed by Developer ID team {team}: {r.stderr.strip()}')
-        return f'Developer ID team {team}'
-    signer = pins['deno']['windows_signer']
-    ps = (f"$s = Get-AuthenticodeSignature -LiteralPath '{deno}'; "
-          "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)")
-    r = subprocess.run([powershell_exe(), '-NoProfile', '-NonInteractive', '-Command', ps],
+            raise SystemExit(f'deno is not signed by Developer ID team {team}: {r.stderr.strip()}')
+        return
+    script = (f"$s = Get-AuthenticodeSignature -LiteralPath '{deno}'; "
+              "Write-Output ($s.Status.ToString() + '|' + $s.SignerCertificate.Subject)")
+    r = subprocess.run([powershell(), '-NoProfile', '-NonInteractive', '-Command', script],
                        capture_output=True, text=True, cwd=cwd)
     status, _, subject = r.stdout.strip().partition('|')
-    if status != 'Valid' or not subject_has_org(subject, signer):
-        raise SystemExit(f'Authenticode: status {status!r}, subject {subject!r} (want Valid and O={signer})')
-    return f'Authenticode {subject}'
+    signer = f'O={pins["deno"]["windows_signer"]}'
+    if status != 'Valid' or signer not in [part.strip() for part in subject.split(',')]:
+        raise SystemExit(f'deno is not signed by {signer}: {status!r}, {subject!r}')
 
 
-def verify_then_smoke(binpath, ver, plat, pins, work):
-    """Подпись издателя — до первого запуска; запуск — только подписанного (как managed.rs)."""
-    sigdir = tempfile.mkdtemp(prefix='sig-', dir=work)  # пустой cwd для powershell
-    signed = check_signature(binpath, plat, pins, cwd=sigdir)
-    reported = smoke(binpath, ver, work)
-    return signed, reported
+def smoke(deno, version, cwd):
+    env = dict(os.environ, DENO_DIR=os.path.join(cwd, 'deno-dir'), DENO_NO_UPDATE_CHECK='1', NO_COLOR='1')
+
+    def run(args, stdin=''):
+        return subprocess.run([deno, *args], input=stdin, capture_output=True, text=True, timeout=120, env=env, cwd=cwd)
+    r = run(['--version'])
+    if r.returncode != 0 or not canary.reports_version(canary.first_line(r.stdout), 'deno ', version):
+        raise SystemExit(f'deno --version: {r.returncode} {r.stdout[:80]!r} {r.stderr.strip()[-200:]}')
+    r = run(YTDLP_FLAGS, 'console.log(JSON.stringify({ok: 1 + 1}))\n')
+    if r.returncode != 0 or r.stdout.strip() != '{"ok":2}':
+        raise SystemExit(f'deno with the flags of yt-dlp: {r.returncode} {r.stdout!r} {r.stderr.strip()[-300:]}')
+
+
+def fetch(version, platform, pins, into, mirror=False):
+    """Архив с сайта издателя и его запись; работает ли он, ещё не известно."""
+    p = pins['deno']
+    if fslib.vtuple(version)[0] != p['major'] or not fslib.version_le(p['min'], version):
+        raise SystemExit(f'deno {version} is outside the policy: major {p["major"]}, at least {p["min"]}')
+    asset = ASSETS[platform]
+    url = f'https://github.com/denoland/deno/releases/download/v{version}/{asset}'
+    zip_path = fslib.download(url, os.path.join(into, asset))
+    want = upstream_sha256(fslib.http_get(url + '.sha256sum').decode('utf-8', 'replace'), asset)
+    entry = make_entry(
+        zip_path, name='deno', version=version, reports=version, platform=platform, min_app=pins['min_app'],
+        license='MIT', urls=[url], rehost=mirror, source=f'https://github.com/denoland/deno/tree/v{version}',
+        macos_team_id=p['macos_team_id'] if platform.startswith('macos') else None)
+    if entry['archive']['sha256'] != want:
+        raise SystemExit(f'{asset}: sha256 {entry["archive"]["sha256"]}, the publisher says {want}')
+    return zip_path, entry
+
+
+def pin(version, platform, pins, out, mirror=False):
+    with tempfile.TemporaryDirectory(prefix='fs-deno-', ignore_cleanup_errors=True) as tmp:
+        zip_path, entry = fetch(version, platform, pins, out if mirror else tmp, mirror)
+        deno = archive.install(zip_path, entry, os.path.join(tmp, 'tool'))['deno']
+        empty = os.path.join(tmp, 'empty')
+        os.mkdir(empty)
+        # Подпись — до первого запуска: подменённый бинарник не успеет ничего сделать
+        check_signature(deno, platform, pins, empty)
+        smoke(deno, version, empty)
+    entry['canary'] = True
+    return entry
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--version', required=True)
-    ap.add_argument('--platform', required=True, choices=sorted(ASSETS))
+    ap.add_argument('--platform', required=True, choices=ASSETS)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--cache')
-    ap.add_argument('--min-app')
-    ap.add_argument('--pins', default=os.path.join(HERE, 'pins.json'))
+    ap.add_argument('--mirror', action='store_true')
     a = ap.parse_args()
-    pins = fslib.load_json(a.pins)
-    ver = a.version.lstrip('v')
-    major = pins['deno']['major']
-    if fslib.vtuple(ver)[0] != major or not fslib.version_le(pins['deno']['min'], ver):
-        raise SystemExit(f'deno {ver}: outside the pinned policy (major {major}, min {pins["deno"]["min"]})')
-    if host_platform_name() != a.platform:
-        raise SystemExit(f'run this on a {a.platform} runner (host is {host_platform_name()}): '
-                         'the smoke test and the signature check need the real OS')
-    asset = ASSETS[a.platform]
-    base = f'https://github.com/denoland/deno/releases/download/v{ver}/'
+    if host_platform() != a.platform:
+        raise SystemExit(f'run this on {a.platform}: the binary is started and its signature checked by the OS')
     os.makedirs(a.out, exist_ok=True)
-    dest = os.path.join(a.out, asset)
-    cached = os.path.join(a.cache, f'v{ver}', asset) if a.cache else None
-    if cached and os.path.isfile(cached):
-        shutil.copyfile(cached, dest)
-    else:
-        fslib.download(base + asset, dest)
-        if cached:
-            os.makedirs(os.path.dirname(cached), exist_ok=True)
-            shutil.copyfile(dest, cached)
-    upstream = parse_upstream_sha256(fslib.http_get(base + asset + '.sha256sum').decode('utf-8', 'replace'), asset)
-    facts = fslib.zip_facts(dest)
-    if facts['sha256'] != upstream:
-        raise SystemExit(f'{asset}: sha256 {facts["sha256"]} != upstream {upstream}')
-    exe = 'deno.exe' if a.platform.startswith('windows') else 'deno'
-    if exe not in facts['names']:
-        raise SystemExit(f'{asset}: no {exe} inside ({facts["names"]})')
-    work = tempfile.mkdtemp(prefix='fs-deno-', dir=a.out)
-    try:
-        with zipfile.ZipFile(dest) as z:
-            z.extract(exe, work)
-        binpath = os.path.join(work, exe)
-        os.chmod(binpath, 0o755)
-        signed, reported = verify_then_smoke(binpath, ver, a.platform, pins, work)
-        minos = fslib.macho_minos(binpath) if a.platform.startswith('macos') else None
-        file_sha = fslib.sha256_file(binpath)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    entry = manifest_entry.make_entry(
-        dest, 'deno', ver, ver, a.platform, a.min_app or pins['min_app'], 'MIT', files={'deno': exe},
-        upstream_urls=[base + asset], rehost=bool(pins['deno'].get('mirror')),
-        source=f'https://github.com/denoland/deno/tree/v{ver}',
-        macos_team_id=pins['deno']['macos_team_id'] if a.platform.startswith('macos') else None, min_os=minos)
-    if entry['file_sha256'] != {exe: file_sha}:
-        raise SystemExit(f'{asset}: {exe} changed between the smoke test and the entry')
-    entry['canary'] = {'ok': True, 'checks': ['deno --version', 'yt-dlp flag set', signed]}
-    if not entry['archive'].get('file'):
-        os.remove(dest)  # без зеркала архив в релиз не идёт: в артефакте только запись
-    out_entry = os.path.join(a.out, f'deno-{a.platform}.entry.json')
-    fslib.dump_json(entry, out_entry)
-    print(json.dumps({'entry': out_entry, 'reported': reported, 'signature': signed, 'min_os': minos,
-                      'size': facts['size'], 'sha256': facts['sha256']}))
+    entry = pin(a.version, a.platform, policy.load(), a.out, a.mirror)
+    fslib.dump_json(entry, os.path.join(a.out, f'deno-{a.platform}.entry.json'))
+    fslib.gh_summary(f'- **{a.platform}**: deno `{a.version}`, sha256 `{entry["archive"]["sha256"]}`')
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

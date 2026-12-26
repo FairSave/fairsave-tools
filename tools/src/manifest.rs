@@ -1,12 +1,12 @@
 //! Подписанный манифест управляемых компонентов (ffmpeg + ffprobe, deno).
 //!
-//! Цепочка доверия — та же форма, что у yt-dlp в deps.rs, но корень свой:
+//! Цепочка доверия — та же форма, что у yt-dlp (supply/ytdlp.rs), но корень свой:
 //!   ключи minisign, вкомпилированные в приложение (ключ CI и офлайн-запасной)
 //!     -> подпись над СЫРЫМИ байтами tools-manifest.json (проверяется ДО разбора)
 //!       -> serial в подписанном комментарии (подпись не переставить на другой файл)
 //!         -> пол serial (старый подписанный манифест не подсунуть повторно)
 //!           -> точные размер и sha256 архива, URL только из белого списка
-//!             -> проба бинарника с лицензионным шлюзом (в managed.rs)
+//!             -> проба бинарника с лицензионным шлюзом (supply/smoke.rs)
 //!
 //! Модуль самодостаточен (serde, serde_json, minisign-verify, thiserror) намеренно:
 //! издатель (fairsave-tools, fs-verify) проверяет манифест копией этого файла, и
@@ -476,6 +476,10 @@ mod tests {
         m.format = "fairsave-tools/2".into();
         let (bytes, sig) = signed(&s, &m);
         assert!(matches!(accept(&bytes, &sig, &s.trust(1, &[DEV]), 0, NOW), Err(ManifestError::Format(_))));
+        // Честная подпись не делает мусор манифестом
+        let junk = b"{\"format\": \"fairsave-tools/1\", \"serial\": ";
+        let sig = s.sign(junk, "fairsave-tools serial=1");
+        assert!(matches!(accept(junk, &sig, &s.trust(1, &[DEV]), 0, NOW), Err(ManifestError::Json(_))));
     }
 
     #[test]
@@ -485,6 +489,11 @@ mod tests {
         m.expires = NOW - 1;
         let (bytes, sig) = signed(&s, &m);
         assert_eq!(accept(&bytes, &sig, &s.trust(1, &[DEV]), 0, NOW).unwrap().1, Freshness::Stale);
+        assert_eq!(
+            accept(&bytes, &sig, &s.trust(1, &[DEV]), 0, NOW - 1).unwrap().1,
+            Freshness::Fresh,
+            "expires == now"
+        );
     }
 
     #[test]
@@ -533,6 +542,9 @@ mod tests {
         assert_eq!(select(&m, "deno", "macos-aarch64", "0.1.0", "11.7.10").unwrap().version, "2.4.0");
         assert!(select(&m, "deno", "macos-aarch64", "0.1.0", "10.15.7").is_none());
         assert!(select(&m, "deno", "macos-aarch64", "0.1.0", "0").is_none(), "ОС неизвестна — не рискуем");
+        let mut windows = entry("ffmpeg", "9.1-btbn20261130", DEV);
+        (windows.platform, windows.min_os) = ("windows-x86_64".into(), None);
+        assert!(select(&manifest(1, vec![windows]), "ffmpeg", "windows-x86_64", "0.1.0", "0").is_some(), "без min_os");
     }
 
     #[test]
@@ -556,11 +568,15 @@ mod tests {
             assert!(check_entry(&e, &t).is_err(), "{evil}");
         }
         // Версия — имя каталога: «..» и «/» в ней недопустимы
-        for evil in ["..", "../x", "9.0/2", ".hidden", ""] {
+        let long = "9".repeat(65);
+        for evil in ["..", "../x", "9.0/2", ".hidden", "", &long] {
             let mut e = entry("ffmpeg", "9.0.2-fs1", "http://127.0.0.1:8765/x.zip");
             e.version = evil.into();
             assert!(check_entry(&e, &t).is_err(), "{evil:?}");
         }
+        let mut upper = entry("ffmpeg", "9.0.2-fs1", "http://127.0.0.1:8765/x.zip");
+        upper.archive.sha256 = "A".repeat(64);
+        assert!(check_entry(&upper, &t).is_err(), "сумма сравнивается строкой: только строчные");
     }
 
     #[test]

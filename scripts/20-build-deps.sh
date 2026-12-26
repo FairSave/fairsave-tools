@@ -1,17 +1,10 @@
 #!/bin/bash
-# Статические библиотеки кодеков с разрешительными лицензиями (конфигурация «smartcut»):
-#   libvpx 1.17.0  BSD-3-Clause + патентный грант WebM    VP9-энкодер (перекодирование головы)
-#   dav1d 1.5.4    BSD-2-Clause                           AV1-декодер (у M1/M2/Intel нет аппаратного AV1)
-#   SVT-AV1 4.2.0  BSD-3-Clause-Clear + AOM Patent License AV1-энкодер
-#   opus 1.6.1     BSD-3-Clause                           Opus-энкодер (голова webm-аудио)
-# Ни одна не GPL — итоговый ffmpeg остаётся «LGPL version 2.1 or later».
-# Замерено на M3: arm64 80 с (vpx 21, dav1d 5, svt 30, opus 24), x86_64 131 с.
+# Статические библиотеки кодеков, все с разрешительными лицензиями: libvpx (VP9-энкодер), dav1d
+# (AV1-декодер: у M1, M2 и Intel аппаратного нет), SVT-AV1 (AV1-энкодер) и opus. Сборка ffmpeg с ними
+# остаётся «LGPL version 2.1 or later».
 #
-# Нейтральные пути (см. common.sh): всё ставится с prefix $DEPS_PREFIX в стейджинг
-# $OUT/deps-<arch> через DESTDIR. libvpx вшивает свою командную строку configure
-# в бинарник (vpx_codec_build_config) — поэтому в ней нет ни одного пути сборщика;
-# SVT-AV1 вшивает __FILE__ (59 строк в исследовательской сборке) — их обрезает
-# -ffile-prefix-map.
+# Всё ставится с prefix $DEPS_PREFIX в $OUT/deps-<arch> через DESTDIR: libvpx вшивает строку
+# configure в бинарник, SVT-AV1 — __FILE__, и путей сборщика там быть не должно (common.sh).
 # Использование: scripts/20-build-deps.sh <arm64|x86_64>
 set -euo pipefail
 # shellcheck source=common.sh
@@ -25,10 +18,9 @@ export MACOSX_DEPLOYMENT_TARGET="$MIN"
 MAP="-ffile-prefix-map=$BD=/fairsave-build/deps"
 CF="-arch $ARCH -mmacosx-version-min=$MIN -O2 $MAP"
 
-# Повторная сборка не нужна, если версии и сам скрипт не менялись (локально
-# зависимости общие для fs1/fs2/fs3; в CI корень всегда чистый).
+# Скрипты те же — собирать заново нечего
 STAMP="$STAGE/.stamp"
-want_stamp="$(printf '%s\n' "$ARCH $MIN $VPX_V $DAV1D_V $SVT_V $OPUS_V" "$(sha256_of "$0")")"
+want_stamp="$ARCH $MIN $(cat "$0" "$REPO/scripts/common.sh" | shasum -a 256 | cut -d' ' -f1)"
 if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$want_stamp" ]; then
   echo "deps-$ARCH: up to date ($STAMP)"
   exit 0
@@ -39,8 +31,22 @@ cd "$BD"
 for t in "libvpx-$VPX_V.tar.gz" "dav1d-$DAV1D_V.tar.xz" "SVT-AV1-v$SVT_V.tar.gz" "opus-$OPUS_V.tar.gz"; do
   tar xf "$SRC/$t"
 done
-timed() { local n="$1"; shift; local t0; t0=$(date +%s); "$@" > "$LOGS/deps-$ARCH-$n.log" 2>&1 \
-  || { tail -30 "$LOGS/deps-$ARCH-$n.log" >&2; exit 1; }; echo "$n: $(( $(date +%s) - t0 )) s"; }
+# Подоболочка со своим set -e вне условия: слева от || или в if он не действует, и упавшая
+# посреди функции сборка сошла бы за успех
+timed() {
+  local name="$1" rc t0
+  t0=$(date +%s)
+  set +e
+  ( set -e; "$2" ) > "$LOGS/deps-$ARCH-$name.log" 2>&1
+  rc=$?
+  set -e
+  if [ "$rc" != 0 ]; then
+    tail -30 "$LOGS/deps-$ARCH-$name.log" >&2
+    echo "FAIL: $name for $ARCH" >&2
+    exit 1
+  fi
+  echo "$name: $(( $(date +%s) - t0 )) s"
+}
 
 # ---- libvpx: только VP9-энкодер (родной декодер FFmpeg быстрее), high bit depth для HDR
 vpx() {
@@ -77,12 +83,11 @@ endian = 'little'
 EOF
     cross=(--cross-file cross-x86_64.txt)
   else
-    export CFLAGS="$CF" LDFLAGS="-arch $ARCH -mmacosx-version-min=$MIN"
+    export CFLAGS="$CF" LDFLAGS="-arch $ARCH -mmacosx-version-min=$MIN"  # до конца подоболочки timed
   fi
   meson setup build ${cross[@]+"${cross[@]}"} --prefix="$DEPS_PREFIX" --libdir=lib --buildtype=release \
     --default-library=static -Denable_tools=false -Denable_tests=false -Denable_examples=false -Denable_docs=false
   DESTDIR="$STAGE" ninja -C build install
-  unset CFLAGS LDFLAGS
 }
 # ---- SVT-AV1: только библиотека энкодера
 svt() {

@@ -1,262 +1,251 @@
 #!/usr/bin/env python3
-"""Что должен сделать этот прогон tools-release. Без api.github.com (60 запросов/ч на IP).
+"""Что должен сделать этот прогон: чего нет, что устарело, что пора переподписать.
 
-Использование:
-  plan.py --current current.json [--pins ci/pins.json] [--today YYYY-MM-DD]
-          [--force-ffmpeg V] [--force-deno V] [--force-windows TAG] [--heartbeat true|false]
-Выходы GitHub Actions ($GITHUB_OUTPUT; локально — stdout):
-  serial          = опубликованный + 1 (номер будущего манифеста и тега tools-<serial>)
-  label           = fs<serial>  (метка нашей сборки ffmpeg: «ffmpeg version 9.0.2-fs<serial>»)
-  ffmpeg          = версия FFmpeg для сборки macOS или пусто
-  ffmpeg_sha256   = прибитая сумма исходника, если известна (ci/pins.json)
-  deno            = версия deno для прибития или пусто
-  macos_matrix / windows_matrix / deno_matrix = JSON-списки для strategy.matrix.include
-  publish         = true, если есть что публиковать (новое или пора переподписать)
-  heartbeat       = true, если пора переподписать тот же состав (make_manifest --heartbeat)
+  plan.py --current <опубликованный манифест> [--force-ffmpeg V] [--force-deno V]
+          [--force-windows TAG] [--heartbeat true|false]
 
-Откуда факты (всё проверено вживую в исследовании):
-  * FFmpeg: самый новый точечный релиз прибитой линии (pins.ffmpeg.line) в листинге
-    https://ffmpeg.org/releases/. Новая МАЖОРНАЯ линия — решение человека: другие
-    библиотеки, флаги configure, результаты smoke;
-  * deno: тег из Location первого 302 https://github.com/denoland/deno/releases/latest,
-    той же мажорной версии (yt-dlp прибивает флаги deno) и не моложе pins.deno.min_age_days
-    (возраст — Last-Modified ассета на CDN: deno выходит еженедельно, пусть свежий
-    релиз сначала поживёт у других). Если deno нет в выпуске хотя бы для одной цели
-    (первый выпуск, новая цель), а latest ещё свежий, — предыдущий выпуск той же мажорной,
-    который уже отлежался (теги — `git ls-remote --tags`): ждать с пустым местом нельзя;
-  * Windows: теги BtbN из `git ls-remote --tags` -> последний тег каждого
-    законченного месяца -> кандидаты новее прибитого, без известных плохих
-    (pins.windows.known_bad); какой из них годится, решает канарейка на раннере.
-Переподпись (heartbeat): срок манифеста кончается раньше чем через
-pins.resign_days_left дней — тот же состав, serial+1, новый срок.
+Выходы шага: serial (опубликованный + 1), label (fs<serial>), ffmpeg и ffmpeg_sha256, deno,
+macos_matrix / windows_matrix / deno_matrix, publish, heartbeat, attention — что само не поправится:
+выпуск из-за этого не ждёт, но прогон краснеет, и GitHub пишет владельцу.
+
+Для каждой платформы сравнивается запись, которую берёт свежее приложение, с самой новой
+годной версией: не из known_bad и прожившей min_age_days. Срок манифеста подходит к концу —
+heartbeat: тот же состав, новый срок.
 """
 import argparse
-import email.utils
+import datetime
 import json
-import os
 import re
 import sys
 import time
-import urllib.request
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-import btbn  # noqa: E402
-import fslib  # noqa: E402
-
-EMPTY = {'format': fslib.FORMAT, 'serial': 0, 'issued': 0, 'expires': 0, 'components': []}
+import btbn
+import fslib
+import policy
 
 
-def newest_ffmpeg(html, line):
-    """Самый новый релиз линии из листинга ffmpeg.org/releases (href="ffmpeg-9.0.2.tar.xz")."""
-    vs = set(re.findall(r'href="ffmpeg-(\d+\.\d+(?:\.\d+)*)\.tar\.xz"', html))
-    ours = [v for v in vs if v == line or v.startswith(line + '.')]
-    return max(ours, key=fslib.vtuple) if ours else None
+def current_entry(cur, name, platform):
+    """select() приложения берёт первую подходящую запись; дальше — запасные для старых систем."""
+    return next((c for c in cur['components'] if (c['name'], c['platform']) == (name, platform)), None)
 
 
-DENO_TAG = re.compile(r'^v(\d+)\.\d+\.\d+$')
+def ripe(offers, min_age_days, known_bad):
+    """Годные из [(версия, возраст)], порядок тот же."""
+    return [v for v, age in offers if v not in known_bad and age is not None and age >= min_age_days]
 
 
-def deno_versions(tags, major):
-    """Стабильные версии deno одной мажорной из тегов (std/…, rc и прочее — мимо), новые первыми."""
-    vs = [t[1:] for t in tags if (m := DENO_TAG.match(t)) and int(m.group(1)) == major]
-    return sorted(vs, key=fslib.vtuple, reverse=True)
+def outdated(cur, name, targets, offer, known_bad, version_of=lambda v: v):
+    """Цели, которым нужен offer, и почему: записи нет, она известно плохая или старее."""
+    legs, why = [], []
+    for t in targets:
+        e = current_entry(cur, name, t['platform'])
+        have = e and version_of(e['version'])
+        if have and have not in known_bad and fslib.vtuple(have) >= fslib.vtuple(offer):
+            continue
+        legs.append(dict(t))
+        why.append(f'{t["platform"]} ' + (f'has {have}' + ' (known bad)' * (have in known_bad) if have else 'has nothing'))
+    return legs, ', '.join(why)
 
 
-def deno_asset(tag):
-    return f'https://github.com/denoland/deno/releases/download/{tag}/deno-aarch64-apple-darwin.zip'
+def forced_legs(cur, name, targets, version, known_bad, version_of=lambda v: v):
+    """Принудительно — для всех целей; старее опубликованного вернётся следующим же планом."""
+    if version in known_bad:
+        raise SystemExit(f'{name} {version} is in known_bad (ci/pins.json)')
+    have = [version_of(e['version']) for t in targets if (e := current_entry(cur, name, t['platform']))]
+    newer = max(have, key=fslib.vtuple, default=version)
+    if fslib.vtuple(newer) > fslib.vtuple(version):
+        fslib.gh_warning(f'{name} {version} is older than the published {newer}: list {newer} in known_bad '
+                         '(ci/pins.json), or the next run offers it again')
+    return [dict(t) for t in targets]
 
 
-def ffmpeg_of(version):
-    """'9.0.2-fs12' -> '9.0.2'; '9.0.2-btbn20260930' -> '9.0.2'."""
-    return version.split('-')[0]
+def plan_ffmpeg(cur, pins, offers, forced):
+    """Наша сборка для macOS: (версия, матрица, пояснения)."""
+    p = pins['ffmpeg']
+    built = lambda v: v.split('-')[0]  # '9.0.2-fs12' -> '9.0.2'
+    if forced:
+        return forced, forced_legs(cur, 'ffmpeg', p['targets'], forced, p['known_bad'], built), [f'FFmpeg {forced}: forced']
+    offer = next((v for v in offers if v not in p['known_bad']), None)
+    if not offer:
+        return '', [], [f'FFmpeg {p["line"]}: no release fits the policy']
+    legs, why = outdated(cur, 'ffmpeg', p['targets'], offer, p['known_bad'], built)
+    return (offer, legs, [f'FFmpeg {offer}: {why}']) if legs else ('', [], [])
 
 
-def current_entries(cur, name, prefix=''):
-    return [c for c in cur.get('components', []) if c.get('name') == name and c.get('platform', '').startswith(prefix)]
+def plan_deno(cur, pins, offers, forced):
+    p = pins['deno']
+    if forced:
+        return forced, forced_legs(cur, 'deno', p['targets'], forced, p['known_bad']), [f'deno {forced}: forced']
+    reasons = [f'deno {v} waits: {days(age)} of {p["min_age_days"]} days old'
+               for v, age in offers if age is not None and age < p['min_age_days']]
+    good = ripe(offers, p['min_age_days'], p['known_bad'])
+    if not good:
+        return '', [], reasons + ['deno: no release fits the policy']
+    legs, why = outdated(cur, 'deno', p['targets'], good[0], p['known_bad'])
+    return (good[0], legs, reasons + [f'deno {good[0]}: {why}']) if legs else ('', [], reasons)
 
 
-def decide(cur, pins, today, now, upstream, force=None, heartbeat=False):
-    """Чистое решение по фактам upstream: {'ffmpeg', 'deno', 'deno_age_days', 'btbn_tags'}."""
-    force = force or {}
-    serial = int(cur.get('serial', 0)) + 1
-    out = {'serial': serial, 'label': f'fs{serial}', 'reasons': []}
-
-    # ---- FFmpeg (наша сборка macOS)
-    ff_new = force.get('ffmpeg') or upstream.get('ffmpeg')
-    targets = pins['macos']['targets']
-    have = {c['platform']: ffmpeg_of(c['version']) for c in current_entries(cur, 'ffmpeg', 'macos-')}
-    build = ''
-    if ff_new:
-        if force.get('ffmpeg'):
-            build, why = ff_new, f'forced FFmpeg {ff_new}'
-        elif any(t['platform'] not in have for t in targets):
-            build, why = ff_new, f'FFmpeg {ff_new}: a macOS platform has no entry yet'
-        elif any(fslib.vtuple(ff_new) > fslib.vtuple(v) for v in have.values()):
-            build, why = ff_new, f'FFmpeg {ff_new} is newer than {sorted(set(have.values()))}'
-        else:
-            why = None
-        if build:
-            out['reasons'].append(why)
-    out['ffmpeg'] = build
-    out['ffmpeg_sha256'] = pins['ffmpeg'].get('known_sha256', {}).get(build, '') if build else ''
-    out['macos_matrix'] = [dict(t) for t in targets] if build else []
-
-    # ---- deno (официальные сборки, наша сумма)
-    dn = force.get('deno') or upstream.get('deno')
-    deno = ''
-    if dn:
-        dn = dn.lstrip('v')
-        major_ok = fslib.vtuple(dn)[0] == pins['deno']['major'] and fslib.version_le(pins['deno']['min'], dn)
-        have_dn = {c['platform']: c['version'] for c in current_entries(cur, 'deno')}
-        age = upstream.get('deno_age_days')
-        old_enough = force.get('deno') or (age is not None and age >= pins['deno']['min_age_days'])
-        # Полнота — по целям политики, а не по всем платформам, которые код умеет:
-        # иначе урезанная политика (без Intel-Mac и Windows ARM) каждый день видела бы
-        # «deno отсутствует» и просила одобрить выпуск без изменений.
-        missing = [t['platform'] for t in pins['deno']['targets'] if t['platform'] not in have_dn]
-        newer = any(fslib.vtuple(dn) > fslib.vtuple(v) for v in have_dn.values())
-        if not major_ok:
-            out['reasons'].append(f'deno {dn} ignored: outside major {pins["deno"]["major"]} / min {pins["deno"]["min"]}')
-        elif force.get('deno') or ((missing or newer) and old_enough):
-            deno = dn
-            out['reasons'].append(f'deno {dn}' + (' (forced)' if force.get('deno') else
-                                                  f': missing on {missing}' if missing else f' is newer than {sorted(set(have_dn.values()))}'))
-        elif missing and (prev := deno_fallback(upstream, pins, have_dn)):
-            # Вживую 09.12: deno 2.9.9 вышел за 15 часов до первого прогона — план ждал, и
-            # первый выпуск собирался без deno вовсе (а первый запуск приложения ждёт его).
-            deno = prev[0]
-            out['reasons'].append(f'deno {dn} waits ({days(age)} of {pins["deno"]["min_age_days"]} days old), but '
-                                  f'missing on {missing}: previous {prev[0]} ({days(prev[1])} days old)')
-        elif missing or newer:
-            out['reasons'].append(f'deno {dn} waits: {days(age)} of {pins["deno"]["min_age_days"]} days old')
-    out['deno'] = deno
-    out['deno_matrix'] = [dict(t) for t in pins['deno']['targets']] if deno else []
-
-    # ---- Windows: BtbN month-end
-    w = pins['windows']
-    month_ends = btbn.month_end_tags(upstream.get('btbn_tags', []), today)
-    win = []
-    for t in w['targets']:
-        plat = t['platform']
-        cur_e = next((c for c in current_entries(cur, 'ffmpeg', plat) if c['platform'] == plat), None)
-        cur_tag = btbn.tag_from_url(cur_e['archive']['urls'][0]) if cur_e else None
-        if force.get('windows'):
-            cands = [force['windows']]
-        else:
-            cands = btbn.candidates(month_ends, cur_tag, w.get('known_bad', {}).get(plat, []), w['months_back'])
-        if cands:
-            win.append(dict(t, candidates=' '.join(cands), required='false' if cur_e else 'true'))
-            out['reasons'].append(f'{plat}: BtbN candidates {cands} (pinned now: {cur_tag})')
-    out['windows_matrix'] = win
-
-    # ---- переподпись
-    days_left = (int(cur.get('expires', 0)) - now) / 86400
-    beat = heartbeat or (cur.get('serial', 0) > 0 and days_left < pins['resign_days_left'])
-    if beat:
-        out['reasons'].append(f'heartbeat: the manifest expires in {days_left:.0f} days')
-    out['publish'] = bool(build or deno or win or beat)
-    out['heartbeat'] = bool(beat)
-    out['current'] = {'serial': cur.get('serial', 0), 'expires_in_days': round(days_left, 1)}
-    return out
+def plan_windows(cur, pins, offers, forced):
+    """Кандидаты для каждой платформы; какой годится, решает канарейка на раннере."""
+    p = pins['windows']
+    home = f'https://github.com/{p["repo"]}/releases/download/'
+    legs, reasons = [], []
+    tags = [tag for tag, *_ in offers]
+    if forced and forced not in tags:
+        raise SystemExit(f'--force-windows: {forced} is not one of {", ".join(tags)}: BtbN deletes daily builds in two '
+                         'weeks; for an older month raise windows.months_back (ci/pins.json)')
+    for t in p['targets']:
+        e = current_entry(cur, 'ffmpeg', t['platform'])
+        bad = p['known_bad'].get(t['platform'], [])
+        url = e['archive']['urls'][0] if e else ''
+        tag = btbn.tag_from_url(url)
+        keep = tag if tag not in bad else None
+        moved = keep and not url.startswith(home)
+        here = [(x, age) for x, age, platforms in offers if t['platform'] in platforms]
+        good = [x for x in ripe(here, p['min_age_days'], bad) if not keep or x > keep or (moved and x == keep)]
+        if forced:
+            good = [forced]
+            if forced in bad:
+                raise SystemExit(f'{t["platform"]}: {forced} is in known_bad (ci/pins.json)')
+            if tag and forced < tag:
+                fslib.gh_warning(f'{t["platform"]}: {forced} is older than the published {tag}: list {tag} in '
+                                 'known_bad (ci/pins.json), or the next run offers it again')
+        if good:
+            legs.append(dict(t, candidates=' '.join(good)))
+            reasons.append(f'{t["platform"]}: BtbN {", ".join(good)} (published: {tag or "nothing"}'
+                           + ', from another address' * bool(moved) + ')')
+    return legs, reasons
 
 
-def summary(d, up, today):
-    """Сводка плана для страницы прогона (markdown)."""
-    cur = d['current']
-    # Без опубликованного манифеста срока нет: expires = 0 давал «expires in -20796.8 days»
-    # (вживую, первый выпуск 09.12).
-    state = (f'published {cur["serial"]}, expires in {cur["expires_in_days"]} days' if cur['serial']
-             else 'nothing published yet')
-    lines = [f'### tools-release plan: serial {d["serial"]} ({state})',
-             f'- upstream: FFmpeg {up.get("ffmpeg")}, deno {up.get("deno")} '
-             f'({days(up.get("deno_age_days"))} days old), BtbN month-ends {btbn.month_end_tags(up["btbn_tags"], today)[:3]}']
-    lines += [f'- {r}' for r in d['reasons']] or ['- nothing to do']
-    lines.append(f'- publish: **{d["publish"]}**')
-    return '\n'.join(lines)
+def silences(upstream, pins, now):
+    """Ответы upstream, за которыми новая версия не видна: без этого прогон был бы зелёным — «нового нет»."""
+    w, found = pins['windows'], []
+    if not upstream['ffmpeg']:
+        found.append(f'ffmpeg.org/releases lists no FFmpeg {pins["ffmpeg"]["line"]}')
+    if not upstream['deno'] or [age for _, age in upstream['deno']][:2] == [None, None]:
+        found.append('the newest releases of denoland/deno have no archive under the usual name')
+    if upstream.get('moved'):
+        # Перенаправление живёт, пока старое имя никто не занял: у пользователей пропадут загрузки
+        return found + [f'{w["repo"]} has moved to {upstream["moved"]}: update windows.repo in ci/pins.json']
+    newest, _, platforms = (upstream['btbn'] or [('', None, [])])[0]
+    today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc)
+    month = (today.replace(day=1) - datetime.timedelta(days=1)).strftime('%Y-%m')
+    if today.day > w['min_age_days'] and not newest.startswith(f'autobuild-{month}-'):
+        found.append(f'{w["repo"]} has no build of {month}')
+    missing = [t['platform'] for t in w['targets'] if t['platform'] not in platforms]
+    if newest and missing:
+        found.append(f'{newest} of BtbN has no {w["line"]} build for {", ".join(missing)}')
+    return found
+
+
+def decide(cur, pins, now, upstream, forced=None, heartbeat=False):
+    """Решение по фактам upstream: {'ffmpeg': [версии], 'deno': [(версия, возраст)], 'btbn': [(тег, возраст,
+    платформы, для которых в нём есть сборка нашей линии)], 'moved': новый адрес BtbN или None}."""
+    forced = forced or {}
+    serial = cur['serial'] + 1
+    ffmpeg, macos, why_ffmpeg = plan_ffmpeg(cur, pins, upstream['ffmpeg'], forced.get('ffmpeg'))
+    deno, denos, why_deno = plan_deno(cur, pins, upstream['deno'], forced.get('deno'))
+    windows, why_windows = plan_windows(cur, pins, upstream['btbn'], forced.get('windows'))
+    planned = {(name, t['platform']) for name, legs in (('ffmpeg', macos + windows), ('deno', denos)) for t in legs}
+    kept = policy.without_known_bad(cur['components'], pins)
+    dropped = [f'{c["name"]} {c["version"]} for {c["platform"]}' for c in cur['components'] if c not in kept]
+    attention = silences(upstream, pins, now)
+    attention += [f'{c["name"]} {c["version"]} for {c["platform"]} is known bad and stays published: nothing replaces it'
+                  for c in kept if policy.is_known_bad(c, pins) and (c['name'], c['platform']) not in planned]
+    days_left = (cur['expires'] - now) / 86400
+    beat = heartbeat or days_left < pins['resign_days_left']
+    return {
+        'serial': serial, 'label': f'fs{serial}', 'days_left': days_left,
+        'ffmpeg': ffmpeg, 'ffmpeg_sha256': pins['ffmpeg']['known_sha256'].get(ffmpeg, ''), 'deno': deno,
+        'macos_matrix': macos, 'windows_matrix': windows, 'deno_matrix': denos,
+        'heartbeat': beat, 'publish': bool(macos or windows or denos or beat or dropped),
+        'attention': attention,
+        'reasons': why_ffmpeg + why_deno + why_windows + [f'{d}: known bad, dropped' for d in dropped]
+        + ['re-signing the same content'] * beat,
+    }
 
 
 def days(age):
     return 'unknown' if age is None else f'{age:.1f}'
 
 
-def deno_fallback(upstream, pins, have_dn):
-    """(версия, возраст) самого нового предыдущего выпуска, который уже отлежался, — или None.
-    Не ниже pins.deno.min и не ниже уже опубликованного где-либо (откат deno — только руками)."""
-    d = pins['deno']
-    for v, age in upstream.get('deno_prev', []):
-        if fslib.vtuple(v)[0] != d['major'] or not fslib.version_le(d['min'], v):
-            continue
-        if any(fslib.vtuple(v) < fslib.vtuple(h) for h in have_dn.values()):
-            return None
-        if age is not None and age >= d['min_age_days']:
-            return v, age
-    return None
+def summary(d, upstream):
+    offers = ', '.join(f'{v} ({days(age)} days old)' for v, age, *_ in upstream['deno'] + upstream['btbn'])
+    lines = [f'### Plan: serial {d["serial"]}, the published one expires in {d["days_left"]:.0f} days',
+             f'- upstream: FFmpeg {", ".join(upstream["ffmpeg"][:1])}; {offers}']
+    lines += [f'- {r}' for r in d['reasons']] or ['- nothing to do']
+    lines += [f'- **attention:** {a}' for a in d['attention']]
+    return '\n'.join(lines + [f'- publish: **{d["publish"]}**'])
 
 
 # ---------- сеть ----------
 
-def fetch_upstream(pins, want_deno_age=True):
-    up = {}
-    html = fslib.http_get('https://ffmpeg.org/releases/').decode('utf-8', 'replace')
-    up['ffmpeg'] = newest_ffmpeg(html, pins['ffmpeg']['line'])
-    tag = fslib.tag_from_location(fslib.first_redirect('https://github.com/denoland/deno/releases/latest'))
-    up['deno'] = tag.lstrip('v')
-    if want_deno_age:
-        up['deno_age_days'] = asset_age_days(deno_asset(tag))
-        if (up['deno_age_days'] or 0) < pins['deno']['min_age_days']:
-            # Запасные для deno_fallback: предыдущие выпуски, пока не встретится отлежавшийся (≤ 3).
-            up['deno_prev'] = []
-            for v in deno_versions(btbn.ls_remote_tags('denoland/deno'), pins['deno']['major']):
-                if fslib.vtuple(v) >= fslib.vtuple(up['deno']):
-                    continue
-                age = asset_age_days(deno_asset('v' + v))
-                up['deno_prev'].append((v, age))
-                if (age is not None and age >= pins['deno']['min_age_days']) or len(up['deno_prev']) == 3:
-                    break
-    up['btbn_tags'] = btbn.ls_remote_tags(pins['windows']['repo'])
-    return up
+def ffmpeg_versions(html, line):
+    """Релизы линии из листинга ffmpeg.org/releases, новые первыми."""
+    found = set(re.findall(r'href="ffmpeg-(\d+\.\d+(?:\.\d+)*)\.tar\.xz"', html))
+    return sorted((v for v in found if policy.in_line(v, line)), key=fslib.vtuple, reverse=True)
 
 
-def asset_age_days(url):
-    """Возраст ассета по Last-Modified CDN (вживую: deno 2.9.7 — «Wed, 16 Sep 2026 18:41:11 GMT»)."""
-    req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': fslib.USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        lm = r.headers.get('Last-Modified')
-    if not lm:
-        return None
-    return (time.time() - email.utils.parsedate_to_datetime(lm).timestamp()) / 86400
+def deno_versions(tags, major, least):
+    """Стабильные версии мажорной, не ниже least, новые первыми."""
+    found = [t[1:] for t in tags if re.fullmatch(rf'v{major}\.\d+\.\d+', t)]
+    return sorted((v for v in found if fslib.version_le(least, v)), key=fslib.vtuple, reverse=True)
+
+
+def offers_until_ripe(names, url_of, min_age_days, known_bad, limit):
+    """[(имя, возраст)] с самого нового до первого годного: возраст каждого — отдельный запрос."""
+    offers = []
+    for name in names[:limit]:
+        offers.append((name, fslib.age_days(url_of(name))))
+        if ripe(offers, min_age_days, known_bad):
+            break
+    return offers
+
+
+def windows_offer(w, tag):
+    url = btbn.asset_url(w['repo'], tag, 'checksums.sha256')
+    age = fslib.age_days(url)
+    return tag, age, btbn.platforms_with(fslib.http_get(url).decode('utf-8', 'replace'), w) if age is not None else []
+
+
+def fetch_upstream(pins, today):
+    repo = pins['windows']['repo']
+    moved = fslib.redirect_of(f'https://github.com/{repo}')
+    listing = fslib.http_get('https://ffmpeg.org/releases/').decode('utf-8', 'replace')
+    d, w = pins['deno'], pins['windows']
+    releases = 'https://github.com/denoland/deno/releases/download'
+    month_ends = [] if moved else btbn.month_end_tags(btbn.ls_remote_tags(repo), today)[:w['months_back']]
+    return {
+        'ffmpeg': ffmpeg_versions(listing, pins['ffmpeg']['line']),
+        'deno': offers_until_ripe(deno_versions(btbn.ls_remote_tags('denoland/deno'), d['major'], d['min']),
+                                  lambda v: f'{releases}/v{v}/deno-aarch64-apple-darwin.zip',
+                                  d['min_age_days'], d['known_bad'], limit=8),
+        'btbn': [windows_offer(w, t) for t in month_ends],
+        'moved': moved,
+    }
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--current', required=True)
-    ap.add_argument('--pins', default=os.path.join(HERE, 'pins.json'))
-    ap.add_argument('--today', default=time.strftime('%Y-%m-%d', time.gmtime()))
     ap.add_argument('--force-ffmpeg', default='')
     ap.add_argument('--force-deno', default='')
     ap.add_argument('--force-windows', default='')
     ap.add_argument('--heartbeat', default='false')
     a = ap.parse_args(argv)
-    pins = fslib.load_json(a.pins)
-    try:
-        cur = fslib.load_json(a.current)
-    except (FileNotFoundError, json.JSONDecodeError):
-        cur = dict(EMPTY)
-    force = {'ffmpeg': a.force_ffmpeg.strip(), 'deno': a.force_deno.strip(), 'windows': a.force_windows.strip()}
-    if force['windows'] and not btbn.TAG_RE.match(force['windows']):
-        raise SystemExit(f'--force-windows wants an autobuild-YYYY-MM-DD-HH-MM tag, got {force["windows"]!r}')
-    if force['ffmpeg'] and not re.fullmatch(r'\d+\.\d+(?:\.\d+)*', force['ffmpeg']):
-        raise SystemExit(f'--force-ffmpeg wants a version like 9.0.2, got {force["ffmpeg"]!r}')
-    if force['deno'] and not re.fullmatch(r'v?\d+\.\d+\.\d+', force['deno']):
-        raise SystemExit(f'--force-deno wants a version like 2.9.7, got {force["deno"]!r}')
-    up = fetch_upstream(pins)
-    d = decide(cur, pins, a.today, time.time(), up, force, a.heartbeat == 'true')
-    fslib.gh_output(serial=d['serial'], label=d['label'], ffmpeg=d['ffmpeg'], ffmpeg_sha256=d['ffmpeg_sha256'],
-                    deno=d['deno'], macos_matrix=json.dumps(d['macos_matrix']),
-                    windows_matrix=json.dumps(d['windows_matrix']), deno_matrix=json.dumps(d['deno_matrix']),
-                    publish='true' if d['publish'] else 'false', heartbeat='true' if d['heartbeat'] else 'false')
-    fslib.gh_summary(summary(d, up, a.today))
+    forced = {}
+    for name, value, shape in (('ffmpeg', a.force_ffmpeg, r'\d+\.\d+(\.\d+)*'), ('deno', a.force_deno, r'\d+\.\d+\.\d+'),
+                               ('windows', a.force_windows, btbn.TAG_RE.pattern)):
+        if value and not re.fullmatch(shape, value):
+            raise SystemExit(f'--force-{name}: {value!r} does not look like {shape}')
+        forced[name] = value
+    cur, pins, now = fslib.load_json(a.current), policy.load(), time.time()
+    upstream = fetch_upstream(pins, time.strftime('%Y-%m-%d', time.gmtime(now)))
+    d = decide(cur, pins, now, upstream, forced, a.heartbeat == 'true')
+    fslib.gh_output(**{k: v if isinstance(v, (str, int)) and not isinstance(v, bool) else json.dumps(v)
+                       for k, v in dict(d, attention='; '.join(d['attention'])).items()
+                       if k not in ('reasons', 'days_left')})
+    fslib.gh_summary(summary(d, upstream))
     return 0
 
 

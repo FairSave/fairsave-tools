@@ -1,20 +1,16 @@
 #!/bin/bash
 # PATH намеренно меняется только в подоболочках сборки инструментов.
 # shellcheck disable=SC2030,SC2031
-# Инструменты, нужные только во время сборки, — в $TOOLS, никогда не системно:
-#   pkgconf 3.0.10  pkg-config, который в чистом окружении видит ТОЛЬКО наш стейджинг
-#   nasm 3.02       x86-ассемблер для FFmpeg/dav1d/libvpx/SVT-AV1 (только для x86_64)
-#   venv            meson + ninja (dav1d), cmake (SVT-AV1) — по хэшам из build-requirements.txt
-# Замерено на M3: nasm + pkgconf из исходников 23 с.
-# Использование: PYTHON=/path/to/python3.10+ scripts/10-build-tools.sh <arm64|x86_64|all>
+# Инструменты сборки — в $TOOLS, никогда не системно: pkgconf, который видит только наши библиотеки,
+# nasm (для x86_64), venv с meson, ninja и cmake — по хэшам из build-requirements.txt.
+# Использование: PYTHON=/path/to/python3.10+ scripts/10-build-tools.sh <arm64|x86_64>
 set -euo pipefail
 # shellcheck source=common.sh
 source "$(dirname "$0")/common.sh"
-WANT="${1:-all}"
+ARCH="${1:?arch}"
 PYTHON="${PYTHON:-$(command -v python3)}"
 
-# venv создаётся python'ом вызывающего (meson 1.12 хочет >= 3.10; системный
-# /usr/bin/python3 из CLT — 3.9), поэтому до clean_env.
+# Python вызывающего: meson нужен 3.10, а системный — 3.9
 if [ ! -x "$TOOLS/venv/bin/meson" ]; then
   "$PYTHON" -m venv "$TOOLS/venv"
   "$TOOLS/venv/bin/pip" install --quiet --disable-pip-version-check \
@@ -39,11 +35,11 @@ build_nasm() {
 }
 
 t0=$(date +%s)
-# Сборка самих инструментов — тоже без Homebrew в PATH (PATH меняется только в подоболочке).
+# И сами инструменты собираются без Homebrew в PATH
 if [ ! -x "$TOOLS/bin/pkgconf" ]; then
   ( export PATH="/usr/bin:/bin:/usr/sbin:/sbin"; build_pkgconf )
 fi
-if [ "$WANT" != arm64 ] && [ ! -x "$TOOLS/bin/nasm" ]; then
+if [ "$ARCH" = x86_64 ] && [ ! -x "$TOOLS/bin/nasm" ]; then
   ( export PATH="/usr/bin:/bin:/usr/sbin:/sbin"; build_nasm )
 fi
 echo "tools ready in $(( $(date +%s) - t0 )) s"

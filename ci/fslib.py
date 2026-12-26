@@ -1,152 +1,47 @@
-"""Общие помощники CI-скриптов fairsave-tools (только стандартная библиотека Python 3.9+).
-
-Всё, что попадает в манифест, вычисляется из БАЙТОВ (размер, sha256, карта файлов,
-minos), а не из конфигурации: конфигурация может врать, байты — нет.
-"""
+"""Общие помощники CI-скриптов fairsave-tools (только стандартная библиотека Python 3.9+)."""
+import email.utils
 import hashlib
 import json
 import os
 import re
-import subprocess
+import struct
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
 
 FORMAT = 'fairsave-tools/1'
 USER_AGENT = 'fairsave-tools-ci'
-
-# Платформы — ровно как их называет приложение: std::env::consts::{OS}-{ARCH}.
+# Как их называет приложение: std::env::consts::{OS}-{ARCH}
 PLATFORMS = ('macos-aarch64', 'macos-x86_64', 'windows-x86_64', 'windows-aarch64')
+# Фраза для «О программе» из юридического чек-листа FFmpeg (ffmpeg.org/legal.html)
+ABOUT = 'This software uses libraries from the FFmpeg project under the LGPLv2.1'
+MACHO_64 = b'\xcf\xfa\xed\xfe'
+MACHO_MAGIC = (MACHO_64, b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa\xcf', b'\xbe\xba\xfe\xca')
 
+# Рецепт сборки: по нему считается имя архива скриптов, и он же целиком лежит в релизе
+RECIPE = ('scripts', 'ci', '.github/workflows')
+RECIPE_SKIP = ('__pycache__', 'tests')
+
+
+# ---------- версии ----------
 
 def vtuple(v):
-    """'9.0.2-fs12' -> (9, 0, 2, 12); числа по порядку, всё прочее игнорируется."""
+    """'9.0.2-fs12' -> (9, 0, 2, 12): только числа, по порядку."""
     return tuple(int(x) for x in re.findall(r'\d+', v or '0'))
 
 
 def version_le(a, b):
-    """Та же семантика, что manifest::version_le в приложении: недостающие части = 0."""
+    """Как manifest::version_le приложения: недостающие части — нули."""
     def parse(v):
-        out = []
-        for part in re.split(r'[.+-]', v):
-            m = re.match(r'\d*', part).group(0)
-            out.append(int(m) if m else 0)
-        return out
+        return [int(re.match(r'\d*', part).group(0) or 0) for part in re.split(r'[.+-]', v)]
     x, y = parse(a), parse(b)
     n = max(len(x), len(y))
-    x += [0] * (n - len(x))
-    y += [0] * (n - len(y))
-    return x <= y
+    return x + [0] * (n - len(x)) <= y + [0] * (n - len(y))
 
 
-def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(1 << 20), b''):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
-
-
-def safe_relative(path):
-    """Путь внутри архива/папки установки: только обычные компоненты, без .., без абсолютных.
-
-    Зеркалит manifest::safe_relative в приложении (D8 из матрицы подделок:
-    «../../../bin/sh» в карте файлов отвергается)."""
-    if not path or path.startswith(('/', '\\')) or '\\' in path or ':' in path:
-        return False
-    parts = path.split('/')
-    return all(p not in ('', '.', '..') for p in parts)
-
-
-def zip_facts(zip_path):
-    """Размер, sha256, сумма распакованных байтов и список файлов архива."""
-    blob_size = os.path.getsize(zip_path)
-    digest = sha256_file(zip_path)
-    with zipfile.ZipFile(zip_path) as zf:
-        infos = zf.infolist()
-        names = [i.filename for i in infos if not i.is_dir()]
-        unpacked = sum(i.file_size for i in infos)
-        for i in infos:
-            mode = (i.external_attr >> 16) & 0o170000
-            if mode == 0o120000:
-                raise SystemExit(f'{zip_path}: symlink {i.filename} (the app refuses archives with symlinks)')
-            if not safe_relative(i.filename.rstrip('/')):
-                raise SystemExit(f'{zip_path}: unsafe path {i.filename!r}')
-    return {'size': blob_size, 'sha256': digest, 'unpacked_size': unpacked, 'names': names}
-
-
-def zip_member_sha256(zip_path, names):
-    out = {}
-    with zipfile.ZipFile(zip_path) as zf:
-        for n in names:
-            h = hashlib.sha256()
-            with zf.open(n) as f:
-                for chunk in iter(lambda: f.read(1 << 20), b''):
-                    h.update(chunk)
-            out[n] = h.hexdigest()
-    return out
-
-
-def macho_minos(path):
-    """minos из LC_BUILD_VERSION (vtool, есть в Xcode/CLT). None, если не Mach-O."""
-    with open(path, 'rb') as f:
-        magic = f.read(4)
-    if magic not in (b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa\xcf', b'\xbe\xba\xfe\xca'):
-        return None
-    out = subprocess.run(['vtool', '-show-build', path], capture_output=True, text=True, check=False).stdout
-    mins = re.findall(r'minos (\d+(?:\.\d+)*)', out)
-    return max(mins, key=vtuple) if mins else None
-
-
-def http_get(url, timeout=60):
-    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
-
-
-def download(url, dest, timeout=120):
-    """Скачать в dest через .part; GitHub отдаёт 302 на CDN, urllib идёт по нему сам."""
-    tmp = dest + '.part'
-    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, 'wb') as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-    os.replace(tmp, dest)
-    return dest
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *a, **k):
-        return None
-
-
-def first_redirect(url):
-    """Location первого 302 — без следования (D6: тег релиза без api.github.com и его 60 запросов/ч)."""
-    opener = urllib.request.build_opener(_NoRedirect)
-    try:
-        opener.open(urllib.request.Request(url, method='HEAD', headers={'User-Agent': USER_AGENT}), timeout=30)
-    except urllib.error.HTTPError as e:
-        if e.code in (301, 302, 303, 307, 308):
-            return e.headers['Location']
-        raise
-    raise RuntimeError(f'no redirect from {url}')
-
-
-def tag_from_location(location):
-    """'https://github.com/o/r/releases/tag/v2.9.7' или '.../releases/download/v2.9.7/x' -> 'v2.9.7'."""
-    m = re.search(r'/releases/(?:tag|download)/([^/]+)', location or '')
-    if not m:
-        raise ValueError(f'no release tag in Location {location!r}')
-    return m.group(1)
-
+# ---------- файлы ----------
 
 def read_bytes(path):
     with open(path, 'rb') as f:
@@ -158,53 +53,162 @@ def read_text(path):
         return f.read()
 
 
-def load_json(path, default=None):
+def write_text(path, text):
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+
+
+def load_json(path):
+    return json.loads(read_text(path))
+
+
+def dump_json(obj, path):
+    write_text(path, json.dumps(obj, indent=1, ensure_ascii=False) + '\n')
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_stream(f):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: f.read(1 << 20), b''):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_file(path):
+    with open(path, 'rb') as f:
+        return sha256_stream(f)
+
+
+def recipe_files(repo):
+    """Файлы рецепта: [(путь от корня, исполняемый ли)]."""
+    found = [os.path.join(repo, 'LICENSE')]
+    for top in RECIPE:
+        for root, dirs, files in os.walk(os.path.join(repo, top)):
+            dirs[:] = [d for d in dirs if d not in RECIPE_SKIP]
+            found += [os.path.join(root, f) for f in files if f != '.DS_Store']
+    return sorted((os.path.relpath(p, repo).replace(os.sep, '/'), os.access(p, os.X_OK)) for p in found)
+
+
+def recipe_name(repo):
+    """Имя архива скриптов: тот же рецепт — то же имя, и BUILDINFO сборки называет его заранее."""
+    lines = [f'{rel}\0{int(exe)}\0{sha256_file(os.path.join(repo, rel))}\n' for rel, exe in recipe_files(repo)]
+    return f'fairsave-tools-build-scripts-{sha256_bytes("".join(lines).encode())[:12]}'
+
+
+# ---------- архивы ----------
+
+def safe_relative(path):
+    """Как manifest::safe_relative приложения: только обычные части, без «..», дисков и корня."""
+    if not path or path.startswith(('/', '\\')) or '\\' in path or ':' in path:
+        return False
+    return all(p not in ('', '.', '..') for p in path.split('/'))
+
+
+def zip_facts(zip_path):
+    """Размер, sha256, объём распакованного и имена файлов; ссылки и опасные пути — отказ."""
+    with zipfile.ZipFile(zip_path) as zf:
+        infos = zf.infolist()
+    for i in infos:
+        if (i.external_attr >> 16) & 0o170000 == 0o120000:
+            raise SystemExit(f'{zip_path}: symlink {i.filename} (the app refuses archives with symlinks)')
+        if not safe_relative(i.filename.rstrip('/')):
+            raise SystemExit(f'{zip_path}: unsafe path {i.filename!r}')
+    return {'size': os.path.getsize(zip_path), 'sha256': sha256_file(zip_path),
+            'unpacked_size': sum(i.file_size for i in infos), 'names': [i.filename for i in infos if not i.is_dir()]}
+
+
+def zip_member_sha256(zip_path, names):
+    out = {}
+    with zipfile.ZipFile(zip_path) as zf:
+        for n in names:
+            with zf.open(n) as f:
+                out[n] = sha256_stream(f)
+    return out
+
+
+def macho_minos(data):
+    """Самая старая macOS, на которой запустится программа, — из её LC_BUILD_VERSION; не нашлась — None."""
+    if data[:4] != MACHO_64:
+        return None
+    at, commands = 32, struct.unpack_from('<I', data, 16)[0]
+    for _ in range(commands):
+        command, size = struct.unpack_from('<II', data, at)
+        if command == 0x32:  # LC_BUILD_VERSION: команда, размер, платформа, minos (xxxx.yy.zz)
+            minos = struct.unpack_from('<I', data, at + 12)[0]
+            return f'{minos >> 16}.{minos >> 8 & 255}' + (f'.{minos & 255}' if minos & 255 else '')
+        at += size
+    return None
+
+
+# ---------- сеть (без api.github.com: у него 60 запросов в час на адрес) ----------
+
+def request(url, method='GET'):
+    return urllib.request.Request(url, method=method, headers={'User-Agent': USER_AGENT})
+
+
+def http_get(url, timeout=60):
+    with urllib.request.urlopen(request(url), timeout=timeout) as r:
+        return r.read()
+
+
+def download(url, dest, timeout=120):
+    with urllib.request.urlopen(request(url), timeout=timeout) as r, open(dest, 'wb') as f:
+        while chunk := r.read(1 << 20):
+            f.write(chunk)
+    return dest
+
+
+def age_days(url):
+    """Сколько дней файлу — по Last-Modified; None, если его нет."""
     try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
-    except FileNotFoundError:
-        if default is not None:
-            return default
+        with urllib.request.urlopen(request(url, 'HEAD'), timeout=60) as r:
+            modified = r.headers.get('Last-Modified')
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
         raise
+    return (time.time() - email.utils.parsedate_to_datetime(modified).timestamp()) / 86400 if modified else None
 
 
-def dump_json(obj, path=None):
-    text = json.dumps(obj, indent=1, ensure_ascii=False) + '\n'
-    if path is None:
-        sys.stdout.write(text)
-    else:
-        with open(path, 'w', encoding='utf-8', newline='\n') as f:
-            f.write(text)
-    return text
+def redirect_of(url):
+    """Куда ведёт адрес, если он переехал, иначе None."""
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    try:
+        urllib.request.build_opener(Stay).open(request(url, 'HEAD'), timeout=60).close()
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308):
+            return e.headers['Location']
+        raise
+    return None
 
 
-def gh_output(**kv):
-    """Выходы шага GitHub Actions ($GITHUB_OUTPUT), а локально — в stdout."""
+# ---------- GitHub Actions; локально — stdout и stderr ----------
+
+def gh_output(**values):
+    lines = ''.join(f'{k}={"" if v is None else v}\n' for k, v in values.items())
+    if lines.count('\n') != len(values):
+        raise ValueError(f'a step output must be one line: {values}')
     path = os.environ.get('GITHUB_OUTPUT')
-    lines = []
-    for k, v in kv.items():
-        v = '' if v is None else str(v)
-        if '\n' in v:
-            lines.append(f'{k}<<__FS_EOF__\n{v}\n__FS_EOF__')
-        else:
-            lines.append(f'{k}={v}')
-    text = '\n'.join(lines) + '\n'
-    if path:
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    if not path:
+        sys.stdout.write(lines)
+        return
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(lines)
 
 
 def gh_summary(markdown):
     path = os.environ.get('GITHUB_STEP_SUMMARY')
-    if path:
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(markdown.rstrip('\n') + '\n')
-    else:
+    if not path:
         sys.stderr.write(markdown.rstrip('\n') + '\n')
+        return
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(markdown.rstrip('\n') + '\n')
 
 
 def gh_warning(message):
-    # Аннотация видна на странице прогона; локально просто строка в stderr.
     sys.stderr.write(f'::warning::{message}\n')

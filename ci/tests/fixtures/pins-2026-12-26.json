@@ -1,0 +1,221 @@
+{
+ "min_app": "0.1.0",
+ "oldest_macos": "12.3",
+ "valid_days": 120,
+ "resign_days_left": 30,
+ "keep_old": 2,
+ "ffmpeg": {
+  "line": "9.1",
+  "known_sha256": {
+   "9.0.2": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+   "9.1": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  },
+  "known_bad": [],
+  "macos_min": "11.0",
+  "targets": [
+   {
+    "platform": "macos-aarch64",
+    "arch": "arm64",
+    "runner": "macos-15",
+    "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer"
+   },
+   {
+    "platform": "macos-x86_64",
+    "arch": "x86_64",
+    "runner": "macos-15-intel",
+    "developer_dir": "/Applications/Xcode_16.4.app/Contents/Developer"
+   }
+  ]
+ },
+ "deno": {
+  "major": 2,
+  "min": "2.4.3",
+  "min_age_days": 2,
+  "known_bad": [],
+  "macos_team_id": "2H4KBF436B",
+  "windows_signer": "Deno Land Inc.",
+  "targets": [
+   {
+    "platform": "macos-aarch64",
+    "runner": "macos-15"
+   },
+   {
+    "platform": "macos-x86_64",
+    "runner": "macos-15-intel"
+   },
+   {
+    "platform": "windows-x86_64",
+    "runner": "windows-2025"
+   },
+   {
+    "platform": "windows-aarch64",
+    "runner": "windows-11-arm"
+   }
+  ]
+ },
+ "windows": {
+  "repo": "FFmpeg-Builds/FFmpeg-Builds",
+  "line": "9.1",
+  "variant": "lgpl-shared",
+  "months_back": 3,
+  "min_age_days": 7,
+  "btbn_arch": {
+   "windows-x86_64": "win64",
+   "windows-aarch64": "winarm64"
+  },
+  "known_bad": {
+   "windows-aarch64": [
+    "autobuild-2026-09-30-13-08"
+   ]
+  },
+  "targets": [
+   {
+    "platform": "windows-x86_64",
+    "runner": "windows-2025"
+   },
+   {
+    "platform": "windows-aarch64",
+    "runner": "windows-11-arm"
+   }
+  ]
+ },
+ "canary_profiles": {
+  "macos": {
+   "encoders": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libopus",
+    "aac",
+    "aac_at",
+    "h264_videotoolbox",
+    "hevc_videotoolbox",
+    "prores_videotoolbox",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "prores",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_videotoolbox"
+   ],
+   "smart_cut": true
+  },
+  "windows-x86_64": {
+   "encoders": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "libopus",
+    "aac",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libvpx-vp9",
+    "libsvtav1",
+    "libaom-av1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_mf"
+   ],
+   "smart_cut": true
+  },
+  "windows-aarch64": {
+   "encoders": [
+    "libsvtav1",
+    "libopus",
+    "aac",
+    "mov_text",
+    "webvtt"
+   ],
+   "decoders": [
+    "vp9",
+    "av1",
+    "libdav1d",
+    "h264",
+    "hevc",
+    "opus",
+    "aac",
+    "webvtt"
+   ],
+   "muxers": [
+    "mp4",
+    "mov",
+    "ipod",
+    "matroska",
+    "webm",
+    "webvtt",
+    "ffmetadata"
+   ],
+   "protocols": [
+    "file",
+    "http",
+    "https"
+   ],
+   "encode": [
+    "libsvtav1",
+    "libopus",
+    "aac"
+   ],
+   "encode_soft": [
+    "h264_mf"
+   ],
+   "smart_cut": false
+  }
+ }
+}

@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Локальный «GitHub Releases» для отладки: статика с HTTP Range на 127.0.0.1.
+"""Статика с HTTP Range на 127.0.0.1 — вместо релизов GitHub: докачка приложения просит Range,
+а http.server из стандартной библиотеки его не умеет.
 
-Использование: serve.py <каталог> [--port 8765] [--throttle BYTES_PER_S]
-  GET и HEAD; Range «bytes=A-B», «bytes=A-», «bytes=-N» -> 206 + Content-Range;
-  диапазон за концом файла -> 416 (как CDN GitHub). http.server из стандартной
-  библиотеки Range не умеет — а приложение докачивает прерванные загрузки именно
-  Range (вживую на CDN: 206, content-range bytes 1000-1099/53923637).
-  --throttle замедляет отдачу: проверить прерывание и докачку (исследование: клиент
-  убит на 1 179 648 из 3 181 514 байт, повторный запуск продолжил с этого места).
-Слушает ТОЛЬКО 127.0.0.1: dev-конфигурация приложения и не примет другой адрес.
-Основа — research-ffmpeg/delivery/scripts/serve.py.
+  serve.py <каталог> [--port 8765] [--throttle байт в секунду]
+
+Как у CDN GitHub: «bytes=A-B», «bytes=A-», «bytes=-N» — 206, начало за концом файла — 416.
 """
 import argparse
 import http.server

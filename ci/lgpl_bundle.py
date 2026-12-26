@@ -1,25 +1,11 @@
 #!/usr/bin/env python3
-"""Собрать каталог релиза tools-<serial>: манифест, наши архивы и ПОЛНЫЙ LGPL-пакет.
+"""Каталог релиза: манифест, архивы, которые он называет по адресу этого релиза, и пакет LGPL.
 
-Использование:
-  lgpl_bundle.py --manifest tools-manifest.json --dist DIR --out release/ [--repo .] [--url-prefix URL]
-  DIR — всё, что прислали сборки (рекурсивно): zip, BUILDINFO-*.json, configure-*.txt,
-  canary-*.json и исходники (ffmpeg-<v>.tar.xz + .asc, библиотеки).
+  lgpl_bundle.py --manifest FILE --url-prefix URL --dist DIR --out DIR
 
-Что требует LGPL 2.1 и чек-лист ffmpeg.org/legal.html (READ в исследовании), и где это:
-  * §4: объектный код из «назначенного места» -> исходник оттуда же: архив FFmpeg
-    (+ .asc upstream) лежит В ТОМ ЖЕ релизе, что и zip, а запись манифеста ссылается на него;
-  * «distribute the source even if unmodified», «source must correspond exactly»: тот же
-    файл и та же sha256, что записаны в BUILDINFO.json внутри zip;
-  * §0 «complete source ... plus the scripts used to control compilation and installation»:
-    fairsave-tools-build-scripts-<id>.tar.gz — scripts/, ci/, workflow, LICENSES/ ровно
-    того коммита, которым собрано (детерминированный tar: одинаковое дерево = одинаковые байты);
-  * строка configure — configure-<version>-<platform>.txt; changes.diff — без изменений (FFmpeg не
-    правим): одна строка об этом, потому что пустой файл GitHub в релиз не принимает;
-  * исходники и лицензии КАЖДОЙ сторонней библиотеки (libvpx, dav1d, SVT-AV1, opus — BSD,
-    их тексты обязательны) — архивы из BUILDINFO third_party, тексты — в zip/LICENSES/;
-  * SOURCES.md — фраза для окна «О программе», фраза для сайта и таблица файлов с sha256.
-Windows-сборки BtbN мы не перевыкладываем (распространитель — BtbN): в SOURCES.md — ссылки.
+LGPL 2.1 (§4, §0) и чек-лист ffmpeg.org/legal.html требуют отдавать исходники оттуда же, откуда
+бинарники, и ровно те, из которых собрано: архив FFmpeg с подписью, архивы библиотек, скрипты
+сборки, строку configure и файл правок. Сборки BtbN и deno мы не раздаём — на них ссылки.
 """
 import argparse
 import gzip
@@ -27,228 +13,148 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tarfile
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
-sys.path.insert(0, HERE)
-import fslib  # noqa: E402
+import fslib
 
-ABOUT = 'This software uses libraries from the FFmpeg project under the LGPLv2.1'
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEBSITE = 'This software uses code of FFmpeg licensed under the LGPLv2.1 and its source can be downloaded here'
-SCRIPT_TREES = ('scripts', 'ci', 'LICENSES', '.github/workflows')
-SCRIPT_FILES = ('README.md',)
-SKIP_DIRS = ('__pycache__', 'tests', '.build', '.local')
+# Правок нет, но пустой файл GitHub в релиз не принимает
+NO_CHANGES = 'No changes: FFmpeg is built from the unmodified upstream source published in this release.\n'
 
 
-def find(dists, name):
-    hits = []
-    for dist in dists:
-        for root, _, files in os.walk(dist):
-            if name in files:
-                hits.append(os.path.join(root, name))
-    return hits
-
-
-# Изменений в FFmpeg нет, но пустой changes.diff GitHub в релиз не принимает: HTTP 400 «Bad
-# Content-Length» — publish tools-1 (10.12) упал на нём уже после одобрения. Строка текста —
-# тот же ноль изменений: `git apply --allow-empty` берёт её так же, как пустой файл.
-CHANGES_DIFF = (b'No changes: FFmpeg is built from the unmodified upstream source published in this release, '
-                b'so the diff is empty (this line is here because GitHub does not accept empty release files).\n')
-
-
-def empty_files(out):
-    """Пустые файлы каталога релиза: GitHub их не загрузит, а publish упал бы после одобрения."""
-    return sorted(n for n in os.listdir(out)
-                  if os.path.isfile(os.path.join(out, n)) and os.path.getsize(os.path.join(out, n)) == 0)
-
-
-def find_one(dists, name, sha256=None):
-    """Файл по имени; если копий несколько (обе сборки macOS прислали исходники) — все одинаковые."""
-    hits = find(dists, name)
-    if not hits:
-        raise SystemExit(f'{name}: not found under {dists}')
-    sums = {fslib.sha256_file(h) for h in hits}
-    if len(sums) != 1:
-        raise SystemExit(f'{name}: {len(hits)} different copies under {dists}')
-    got = sums.pop()
-    if sha256 and got != sha256:
-        raise SystemExit(f'{name}: sha256 {got}, expected {sha256}')
-    return hits[0], got
-
-
-def scripts_id(repo):
-    sha = os.environ.get('GITHUB_SHA')
-    if not sha:
-        r = subprocess.run(['git', '-C', repo, 'rev-parse', 'HEAD'], capture_output=True, text=True)
-        dirty = subprocess.run(['git', '-C', repo, 'status', '--porcelain', '--', *SCRIPT_TREES, *SCRIPT_FILES],
-                               capture_output=True, text=True)
-        if r.returncode == 0 and not dirty.stdout.strip():
-            sha = r.stdout.strip()
-    return sha[:12] if sha else 'worktree'
-
-
-def scripts_tarball(repo, out_dir):
-    """Детерминированный tar.gz: сортировка, mtime 0, uid/gid 0, права 0644/0755, gzip без времени."""
-    members = []
-    for top in SCRIPT_TREES:
-        base = os.path.join(repo, top)
-        for root, dirs, files in os.walk(base):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
-            for f in sorted(files):
-                if not f.endswith('.pyc'):
-                    members.append(os.path.relpath(os.path.join(root, f), repo))
-    members += [f for f in SCRIPT_FILES if os.path.isfile(os.path.join(repo, f))]
-    sid = scripts_id(repo)
-    name = f'fairsave-tools-build-scripts-{sid}.tar.gz'
-    raw = io.BytesIO()
+def scripts_tarball(repo):
+    """(имя, байты): без времени и владельцев, одно и то же дерево — одни и те же байты."""
+    name, raw = fslib.recipe_name(repo), io.BytesIO()
     with tarfile.open(fileobj=raw, mode='w', format=tarfile.PAX_FORMAT) as tar:
-        for rel in sorted(members):
-            full = os.path.join(repo, rel)
-            data = fslib.read_bytes(full)
-            ti = tarfile.TarInfo(f'fairsave-tools-{sid}/{rel}')
-            ti.size = len(data)
-            ti.mtime = 0
-            ti.uid = ti.gid = 0
-            ti.uname = ti.gname = ''
-            ti.mode = 0o755 if os.access(full, os.X_OK) else 0o644
-            tar.addfile(ti, io.BytesIO(data))
-    path = os.path.join(out_dir, name)
-    with open(path, 'wb') as f:
-        with gzip.GzipFile(filename='', mode='wb', fileobj=f, mtime=0, compresslevel=9) as gz:
-            gz.write(raw.getvalue())
-    return name, len(members)
+        for rel, executable in fslib.recipe_files(repo):
+            data = fslib.read_bytes(os.path.join(repo, rel))
+            info = tarfile.TarInfo(f'{name}/{rel}')
+            info.size, info.mode = len(data), 0o755 if executable else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    return f'{name}.tar.gz', gzip.compress(raw.getvalue(), 9, mtime=0)
 
 
-def buildinfo_of(zip_path):
+def buildinfo(zip_path):
     with zipfile.ZipFile(zip_path) as z:
         return json.loads(z.read('BUILDINFO.json'))
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser()
+class Bundle:
+    def __init__(self, dist, out):
+        self.dist, self.out = dist, out
+        self.rows = {}  # файл -> (размер, sha256, что это)
+        os.makedirs(out, exist_ok=True)
+
+    def found(self, name):
+        return [os.path.join(root, name) for d in self.dist for root, _, files in os.walk(d) if name in files]
+
+    def copy(self, name, what, sha256=None):
+        """Файл из того, что прислали сборки: копий может быть несколько, все обязаны совпасть."""
+        paths = self.found(name)
+        sums = {fslib.sha256_file(p) for p in paths}
+        if len(sums) != 1 or (sha256 and sums != {sha256}):
+            raise SystemExit(f'{name}: want one file with sha256 {sha256 or "any"}, found {sorted(sums) or "none"}')
+        shutil.copyfile(paths[0], self.note(name, os.path.getsize(paths[0]), sums.pop(), what))
+
+    def write(self, name, data, what):
+        data = data.encode() if isinstance(data, str) else data
+        with open(self.note(name, len(data), fslib.sha256_bytes(data), what), 'wb') as f:
+            f.write(data)
+
+    def note(self, name, size, sha256, what):
+        if not size:
+            raise SystemExit(f'{name} is empty: GitHub does not accept empty release files')
+        self.rows[name] = (size, sha256, what)
+        return os.path.join(self.out, name)
+
+
+def lgpl_package(b, builds, repo):
+    """Всё, что обязано лежать рядом с нашими сборками ffmpeg."""
+    scripts, tarball = scripts_tarball(repo)
+    for archive, info in builds:
+        if info['build_scripts']['file'] != scripts:
+            raise SystemExit(f'{archive} was built by {info["build_scripts"]["file"]}, these scripts are {scripts}')
+        build = f'{info["version"]}-{info["platform"]}'
+        b.write(f'configure-{build}.txt', info['configure'] + '\n', f'configure line of {archive}')
+        b.write(f'BUILDINFO-{build}.json', json.dumps(info, indent=2) + '\n', f'build record of {archive}')
+        source = info['source']
+        b.copy(source['file'], f'FFmpeg {info["ffmpeg_version"]} source, unmodified', source['sha256'])
+        b.copy(source['signature'], f'signature of {source["file"]}, key {source["signed_by"]}')
+        for lib in info['third_party']:
+            b.copy(lib['source_file'], f'{lib["name"]} {lib["version"]} source ({lib["license"]})', lib['sha256'])
+    b.write('changes.diff', NO_CHANGES, 'changes to FFmpeg: none')
+    b.write(scripts, tarball, 'build scripts (LGPL 2.1 or later)')
+
+
+def sources_md(m, b, builds):
+    lines = [f'# FairSave tools {m["serial"]}: sources and licenses', '']
+    if builds:
+        lines += [
+            'FairSave builds `ffmpeg` and `ffprobe` for macOS from unmodified FFmpeg sources.',
+            f'In the app\'s About box: *"{fslib.ABOUT}"*.', f'On a website: *"{WEBSITE}"* (link to this release).', '',
+            'They are configured with `--disable-gpl --disable-version3 --disable-nonfree`: `ffmpeg -L` reports the '
+            'GNU Lesser General Public License version 2.1 or later. libvpx, dav1d, SVT-AV1 and Opus are linked '
+            'statically; their license texts are in `LICENSES/` inside each zip.', '',
+            'To rebuild the same bytes, unpack the build scripts on a Mac with the Xcode recorded in BUILDINFO and run '
+            'the command of the build:', '']
+    for _, info in builds:
+        arch = {'macos-aarch64': 'arm64', 'macos-x86_64': 'x86_64'}[info['platform']]
+        label = info['version'][len(info['ffmpeg_version']) + 1:]
+        lines += [f'## ffmpeg {info["version"]} ({info["platform"]})', '', '```sh',
+                  f'FFMPEG_VERSION={info["ffmpeg_version"]} FS_BUILD_LABEL={label} scripts/build-macos.sh {arch}', '```',
+                  '', 'configure:', '', '```', info['configure'], '```', '']
+    lines += ['## Files', '', '| file | bytes | sha256 | what |', '|---|---:|---|---|']
+    lines += [f'| `{name}` | {size:,} | `{sha}` | {what} |' for name, (size, sha, what) in b.rows.items()]
+    lines += ['', '## Not hosted here', '']
+    lines += [f'- {c["name"]} {c["version"]}, {c["platform"]}: {c["archive"]["urls"][0]} — source {c["source"]}'
+              for c in m['components'] if c['name'] == 'deno' or c['platform'].startswith('windows')]
+    lines += ['', 'The Windows builds of FFmpeg are made by BtbN (LGPL 3 or later), deno by Deno Land Inc. '
+              '(MIT). The app downloads them from their own releases and checks them against the sha256 in the signed '
+              'manifest.']
+    return '\n'.join(lines) + '\n'
+
+
+def notes_md(m):
+    lines = [f'Signed tools manifest, serial {m["serial"]}.', '',
+             '| component | version | platform | oldest system | bytes |', '|---|---|---|---|---:|']
+    lines += [f'| {c["name"]} | `{c["version"]}` | {c["platform"]} | {c.get("min_os", "")} | {c["archive"]["size"]:,} |'
+              for c in m['components']]
+    return '\n'.join(lines + ['', 'Sources and licenses: SOURCES.md. To check the signature, build `tools/` and run '
+                              '`fs-verify --trust ci/trust.json --manifest tools-manifest.json`.']) + '\n'
+
+
+def bundle(manifest, prefix, dist, out, repo=REPO):
+    m = fslib.load_json(manifest)
+    b = Bundle(dist, out)
+    builds = []
+    for c in m['components']:
+        for name in [u[len(prefix):] for u in c['archive']['urls'] if u.startswith(prefix)]:
+            b.copy(name, f'{c["name"]} for {c["platform"]}: what the app downloads', c['archive']['sha256'])
+            if c['name'] == 'ffmpeg':
+                builds.append((name, buildinfo(os.path.join(out, name))))
+        report = f'canary-{c["version"]}-{c["platform"]}.json'
+        if b.found(report):
+            b.copy(report, 'canary: the archive installed and run on its own platform before signing')
+    if builds:
+        lgpl_package(b, builds, repo)
+    b.write('SOURCES.md', sources_md(m, b, builds), 'this file')
+    b.write('NOTES.md', notes_md(m), 'release notes')
+    b.write('tools-manifest.json', fslib.read_bytes(manifest), 'the manifest')
+    return b
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--manifest', required=True)
-    ap.add_argument('--dist', required=True, action='append', help='where the builds put their files (repeatable)')
+    ap.add_argument('--url-prefix', required=True)
+    ap.add_argument('--dist', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--repo', default=REPO)
-    a = ap.parse_args(argv)
-    m = fslib.load_json(a.manifest)
-    assets = fslib.load_json(a.manifest + '.assets.json')
-    if assets['serial'] != m['serial']:
-        raise SystemExit('assets list belongs to another serial')
-    os.makedirs(a.out, exist_ok=True)
-    shutil.copyfile(a.manifest, os.path.join(a.out, 'tools-manifest.json'))
-    rows = []  # (файл, байты, sha256, что это)
-
-    def put(src, name, what, sha=None):
-        dst = os.path.join(a.out, name)
-        if os.path.abspath(src) != os.path.abspath(dst):
-            shutil.copyfile(src, dst)
-        rows.append((name, os.path.getsize(dst), sha or fslib.sha256_file(dst), what))
-
-    built = []
-    for it in assets['assets']:
-        if it.get('kind') == 'source':
-            continue
-        src, sha = find_one(a.dist, it['file'], it['sha256'])
-        if os.path.getsize(src) != it['size']:
-            raise SystemExit(f'{it["file"]}: size {os.path.getsize(src)} != {it["size"]}')
-        put(src, it['file'], 'archive (what the app downloads)', sha)
-        if it['file'].startswith('ffmpeg-'):
-            built.append((it['file'], buildinfo_of(src)))
-
-    lgpl = []
-    if built:
-        sources = {}
-        for zname, bi in built:
-            s = bi['source']
-            sources[s['file']] = (s['sha256'], f'FFmpeg {bi["ffmpeg_version"]} source (unmodified upstream release)')
-            sources[s['signature']] = (None, f'upstream OpenPGP signature of {s["file"]} (key {s["signed_by"]})')
-            for t in bi['third_party']:
-                sources[t['source_file']] = (t['sha256'], f'{t["name"]} {t["version"]} source ({t["license"]})')
-            v, p = bi['version'], bi['platform']
-            for extra, what in ((f'configure-{v}-{p}.txt', f'configure line of {zname}'),
-                                (f'BUILDINFO-{v}-{p}.json', f'build record of {zname} (toolchain, file hashes, sources)'),
-                                (f'canary-{v}-{p}.json', f'canary report of {zname} (run on {p})')):
-                src, _ = find_one(a.dist, extra)
-                put(src, extra, what)
-            lgpl.append(bi)
-        for name, (sha, what) in sorted(sources.items()):
-            src, got = find_one(a.dist, name, sha)
-            put(src, name, what, got)
-        # FFmpeg не изменён (чек-лист ffmpeg.org/legal.html требует сам файл): см. CHANGES_DIFF
-        with open(os.path.join(a.out, 'changes.diff'), 'wb') as f:
-            f.write(CHANGES_DIFF)
-        rows.append(('changes.diff', len(CHANGES_DIFF), fslib.sha256_bytes(CHANGES_DIFF), 'changes to FFmpeg: none'))
-        sname, count = scripts_tarball(a.repo, a.out)
-        rows.append((sname, os.path.getsize(os.path.join(a.out, sname)),
-                     fslib.sha256_file(os.path.join(a.out, sname)), f'build scripts of this release ({count} files)'))
-
-    # отчёты канареек Windows и deno — доказательство, что прибитое запускалось
-    for c in sorted({os.path.basename(p) for p in glob_canaries(a.dist, m)} - {r[0] for r in rows}):
-        src, _ = find_one(a.dist, c)
-        put(src, c, 'canary report (binaries run on their own platform before signing)')
-
-    write_sources_md(a.out, m, rows, lgpl)
-    write_notes_md(a.out, m, rows)
-    empty = empty_files(a.out)
-    if empty:
-        raise SystemExit(f'empty release files (GitHub refuses them on upload, after the approval): {empty}')
-    print(json.dumps({'serial': m['serial'], 'files': len(rows) + 3, 'lgpl_builds': len(lgpl)}))
-    return 0
-
-
-def glob_canaries(dists, manifest):
-    """Отчёты канареек для записей ЭТОГО манифеста (у локального издателя в dist лежат и чужие)."""
-    want = {f'canary-{c["version"]}-{c["platform"]}.json' for c in manifest['components']}
-    out = []
-    for dist in dists:
-        for root, _, files in os.walk(dist):
-            out += [os.path.join(root, f) for f in files if f in want]
-    return out
-
-
-def write_sources_md(out, m, rows, lgpl):
-    L = [f'# FairSave tools {m["serial"]}: sources and licenses', '']
-    if lgpl:
-        L += ['FairSave builds `ffmpeg` and `ffprobe` for macOS from unmodified FFmpeg sources.',
-              f'In the app\'s About box: *"{ABOUT}"*.',
-              f'On the website: *"{WEBSITE}"* (link to this release).', '',
-              'The builds are configured with `--disable-gpl --disable-version3 --disable-nonfree`; '
-              '`ffmpeg -L` reports the GNU Lesser General Public License version 2.1 or later. '
-              'They link the BSD-licensed libvpx, dav1d, SVT-AV1 and Opus statically; their license '
-              'texts are in `LICENSES/` inside each zip.', '',
-              'To rebuild bit-for-bit on macOS: unpack the build scripts below, put the source archives '
-              'into `.build/src/`, then `FS_BUILD_LABEL=<fsN> scripts/build-macos.sh <arm64|x86_64>` '
-              '(the exact toolchain is recorded in BUILDINFO).', '']
-        for bi in lgpl:
-            L += [f'## ffmpeg {bi["version"]} ({bi["platform"]})', '', '```', bi['configure'], '```', '']
-    L += ['## Files', '', '| file | bytes | sha256 | what |', '|---|---:|---|---|']
-    L += [f'| `{n}` | {s:,} | `{h}` | {w} |' for n, s, h, w in rows]
-    win = [c for c in m['components'] if c['name'] == 'ffmpeg' and c['platform'].startswith('windows')]
-    if win:
-        L += ['', '## Windows builds (not hosted here)', '',
-              'For Windows the app downloads LGPL builds made by BtbN/FFmpeg-Builds directly from their '
-              'GitHub releases, pinned by sha256 in the signed manifest. Source of the exact FFmpeg revision:', '']
-        L += [f'- `{c["platform"]}` {c["version"]}: {c["archive"]["urls"][0]} — source {c.get("source")}' for c in win]
-    L += ['', '## deno', '', 'deno is downloaded from the official denoland/deno releases (MIT license, '
-          'https://github.com/denoland/deno/blob/main/LICENSE.md), pinned by our own sha256.', '']
-    with open(os.path.join(out, 'SOURCES.md'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('\n'.join(L) + '\n')
-
-
-def write_notes_md(out, m, rows):
-    L = [f'Signed tools manifest **serial {m["serial"]}** (format `{m["format"]}`).', '',
-         '| component | version | platform | min_os | bytes |', '|---|---|---|---|---:|']
-    L += [f'| {c["name"]} | `{c["version"]}` | {c["platform"]} | {c.get("min_os", "-")} | {c["archive"]["size"]:,} |'
-          for c in m['components']]
-    L += ['', 'Verify: `fs-verify --trust ci/trust.json --manifest tools-manifest.json` (tools/ in this repo). '
-          'Sources and licenses: SOURCES.md.']
-    with open(os.path.join(out, 'NOTES.md'), 'w', encoding='utf-8', newline='\n') as f:
-        f.write('\n'.join(L) + '\n')
+    a = ap.parse_args()
+    b = bundle(a.manifest, a.url_prefix, [a.dist], a.out)
+    print('\n'.join(f'{size:>12,}  {name}' for name, (size, _, _) in b.rows.items()))
 
 
 if __name__ == '__main__':

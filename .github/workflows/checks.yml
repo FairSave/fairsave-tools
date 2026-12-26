@@ -1,0 +1,55 @@
+# Проверки репозитория: на каждый push в main и pull request и перед каждым выпуском.
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions: {}
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  RUST_TOOLCHAIN: "1.98.0"
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: Python and the workflows
+        # --buffer: тесты веток отказа печатают ::warning::, и GitHub счёл бы их отказами прогона
+        run: |
+          pip install --quiet --require-hashes --only-binary :all: -r ci/tests/requirements.txt
+          python -m unittest discover --buffer -s ci/tests
+      - name: Shell and the workflows
+        # Не та ShellCheck, что на раннере: у каждой версии свои предупреждения, и выпуск вставал бы из-за них
+        run: |
+          get() {
+            curl -fsSL -o "$RUNNER_TEMP/tool.tar" "https://github.com/$1"
+            echo "$2  $RUNNER_TEMP/tool.tar" | sha256sum --check
+            tar -xf "$RUNNER_TEMP/tool.tar" -C "$RUNNER_TEMP"
+          }
+          get koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
+            8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+          get rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          export PATH="$RUNNER_TEMP/shellcheck-v0.11.0:$RUNNER_TEMP:$PATH"
+          shellcheck -x scripts/*.sh ci/*.sh local/*.sh tools/*.sh
+          actionlint
+      - name: Rust
+        working-directory: tools
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --no-self-update
+          cargo "+$RUST_TOOLCHAIN" fmt --check
+          cargo "+$RUST_TOOLCHAIN" clippy --locked --all-targets -- -D warnings
+          cargo "+$RUST_TOOLCHAIN" test --locked

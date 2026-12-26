@@ -1,6 +1,8 @@
 {
- "_comment": "Политика выпуска. Меняется человеком через PR; ci/plan.py читает только её. Новая МАЖОРНАЯ линия FFmpeg или deno — решение человека: новые библиотеки, новые флаги configure, новые результаты smoke; yt-dlp прибивает флаги deno, и мажор deno может их сломать.",
+ "_comment": "Политика выпуска: меняет её человек, ci/ только читает. Новая мажорная линия FFmpeg или deno — тоже его решение: другие библиотеки и флаги configure, другой набор флагов, с которыми deno зовёт yt-dlp. known_bad — версии, которые нельзя ни брать, ни держать: опубликованная заменится самой новой из годных, даже если та старше. min_age_days — сколько сборка должна прожить у других, прежде чем уйти нашим пользователям.",
  "min_app": "0.1.0",
+ "_oldest_macos": "Самая старая macOS, на которой работает приложение (minimumSystemVersion): на ней обязано запуститься хоть что-то из записей каждого инструмента, а наша сборка ffmpeg — любая.",
+ "oldest_macos": "12.3",
  "valid_days": 120,
  "resign_days_left": 30,
  "keep_old": 2,
@@ -10,11 +12,9 @@
    "9.0.2": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
    "9.1": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
   },
+  "known_bad": [],
   "macos_min": "11.0",
-  "max_macos_min_os": "12.0"
- },
- "macos": {
-  "_comment": "Наша LGPL-сборка ffmpeg (scripts/build-macos.sh). x86_64 — на родном Intel-раннере, пока он есть (GitHub: x86_64 macOS уходит «после ретайра образа macOS 15 осенью 2027»). План Б: runner \"macos-15\" (arm64) — 30-build-ffmpeg.sh и так собирает x86_64 в кросс-режиме; канарейка тогда идёт под Rosetta 2, а если её нет — запись остаётся без canary ok и make_manifest её НЕ подпишет. developer_dir прибивает Xcode (DEVELOPER_DIR в job build-macos): одна и та же Xcode — одни и те же байты от прогона к прогону, и любой может пересобрать и сверить sha256 (исследование: воспроизводимость побайтно при одном тулчейне). Xcode 16.4 (SDK 15.5) — умолчание обоих образов macos-15 и macos-15-intel (README образов, проверено 2026-10-21); SDK 27 с его ловушкой @rpath/libswiftCoreMedia.dylib для целей ниже 10.14.4 здесь не участвует. Образ убрал эту Xcode — сборка падает с понятной ошибкой: поднять версию здесь через PR.",
+  "_targets": "Наша LGPL-сборка для macOS (scripts/build-macos.sh). developer_dir прибивает Xcode: одна и та же Xcode — одни и те же байты. Образ раннера её убрал — сборка падает, и версию поднимают здесь. Раннеры Intel GitHub уберёт осенью 2027: тогда runner у x86_64 — macos-15 (кросс-сборка, канарейка под Rosetta 2).",
   "targets": [
    {
     "platform": "macos-aarch64",
@@ -34,10 +34,9 @@
   "major": 2,
   "min": "2.4.3",
   "min_age_days": 2,
+  "known_bad": [],
   "macos_team_id": "2H4KBF436B",
   "windows_signer": "Deno Land Inc.",
-  "mirror": false,
-  "_mirror_comment": "false: только upstream URL (релизы denoland неизменяемые), сумма наша. true: вторым адресом — наша копия в релизе tools-<serial> (+4 × ~40 МБ на каждое обновление deno; MIT разрешает, текст лицензии — в SOURCES.md).",
   "targets": [
    {
     "platform": "macos-aarch64",
@@ -58,20 +57,21 @@
   ]
  },
  "windows": {
-  "repo": "BtbN/FFmpeg-Builds",
+  "repo": "FFmpeg-Builds/FFmpeg-Builds",
   "line": "9.1",
   "variant": "lgpl-shared",
   "months_back": 3,
+  "min_age_days": 7,
   "btbn_arch": {
    "windows-x86_64": "win64",
    "windows-aarch64": "winarm64"
   },
+  "_known_bad": "2026-09-30 winarm64 падает при старте с кодом 5 (upstream #675).",
   "known_bad": {
    "windows-aarch64": [
     "autobuild-2026-09-30-13-08"
    ]
   },
-  "_known_bad_comment": "2026-09-30 winarm64: ffmpeg-n9.0.2-17-g2a571b6068-winarm64-lgpl-shared-9.0.zip (sha256 f3133abf5c2b6ae45bd428d480cf830a9fbda3a3866dc249110e85f99f13b8ce, совпадает с checksums.sha256 релиза) падает при старте с exit 5 (llvm-strip, upstream #675, исправлено 9acad4a9 от 2026-10-03); воспроизведено в Hangover Wine (research windows-lgpl). Хранится до ~2028 — без этой строки канарейка всё равно отвергнет её, но строка экономит загрузку 54 МБ и прогон.",
   "targets": [
    {
     "platform": "windows-x86_64",
@@ -83,6 +83,7 @@
    }
   ]
  },
+ "_canary_profiles": "Что обязано быть в сборке: без любого из этих кодеков, контейнеров и протоколов её не публикуют; encode_soft — только в отчёт. У BtbN winarm64 нет libvpx и libaom, поэтому обрезка VP9 с перекодированием головы там не проверяется.",
  "canary_profiles": {
   "macos": {
    "encoders": [
@@ -180,7 +181,6 @@
    "smart_cut": true
   },
   "windows-aarch64": {
-   "_comment": "У BtbN winarm64 нет libvpx и libaom с 2024-03 (коммит 8efdbd5a): VP9 smart-cut на Windows ARM64 — известный пробел (D2).",
    "encoders": [
     "libsvtav1",
     "libopus",
